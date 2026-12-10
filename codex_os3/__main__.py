@@ -74,13 +74,15 @@ def main(argv):
         return 0
     if cmd == "setup-info":
         cfg = config.ensure_key()
+        from . import roles
         print(f"""
-     In OS3: Settings → API keys → add a provider "local" with:
-       device          this machine
-       endpoint        http://127.1:{cfg['port']}/v1   (not localhost: rabbit's firewall blocks that)
-       model id        {cfg['model']}
+     In OS3: settings → model & billing → add provider → provider "Local model", then:
+       device          this computer (it must say "online")
+       endpoint        http://localhost:{cfg['port']}/v1   (HTTP 403 when saving? write http://127.1:{cfg['port']}/v1)
+       model id        {roles.ROUTER_MODEL}
        api key         {cfg['api_key']}
-       context window  200000   (advanced)
+       advanced        context window 200000 · max output tokens: leave blank
+     Press "save connection". Under "models", both tiers (main and background) should use the Local model.
 
      Dashboard: http://localhost:{cfg['port']}/  (the app's setup page walks you through it)""")
         return 0

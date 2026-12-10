@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.7.0 (2026-12-10)
+Brought up to date with OS3 and Claude Code as they are in December 2026.
+
+**rabbit OS3**
+- **The setup wizard follows OS3's new settings.** OS3 moved the connection from *api keys* to **settings → model & billing**: a list of *providers* with **add provider**, and a *models* section with the tiers **main** and **background**. The wizard, the help desk, `setup-info` and the README now name those screens, and the wizard draws each OS3 screen with your own values instead of showing screenshots of a layout that no longer exists. New last step: both tiers must use the local model (OS3 only fills in a tier that was still empty).
+- **Works when the rabbit OS3 desktop app runs the rabbit-agent.** The app can run the agent as its own background service instead of rabbit's install command. The watchdog, the keep-alive and *Restart rabbit-agent* now restart whichever one is in use, find the agent's status file under either name, and no longer try to restart a computer that OS3 has unlinked (the setup page says to sign in again instead).
+- **“OS3 still points at the old device.”** Reinstalling the agent, or the app connecting the computer anew, gives it a new device id, and OS3's Local model keeps the old one: every task then fails with "device can't be reached". The setup page now notices this and says to delete the local model in OS3 and add it again.
+- **The effort you set in the app is the one used.** OS3 sends a reasoning effort with every request, also when its own setting is on *default* (it then picks one, usually low). That silently overrode the app: a router with its workers on *xhigh* ran them on *low*. OS3's value now only decides when you switch on **Let OS3 decide the effort** under Models.
+- **Endpoint `http://localhost:11435/v1`.** OS3's own presets are written `http://localhost…` now, so the wizard gives that address; `http://127.1:11435/v1` stays one click away for when OS3 answers HTTP 403 on saving.
+- **Model id `os3-router`.** A neutral name to type in OS3 ("whatever the router's settings say") instead of a ChatGPT model's name, also for people who only use Claude. Connections that use another id keep working.
+- `/v1/models` lists `os3-router` first, answers `/v1/models/<id>`, and reports a context window for every model (at most `max_context`, 200,000 by default) for OS3's "auto-detected" context size.
+- The roles are called **Chat**, **Workers** and **Background** everywhere. They were named after OS3's old tier names (*Small*, *Standard*), which OS3 now shows as *background* and *main*.
+
+**Claude Code**
+- **Choose which Claude account the router uses.** With two Claude subscriptions on one computer (one Claude Code profile folder each), the router's service ran on the default one. **Models → Claude account** lists the profiles on this computer with who is signed in (asked from Claude Code itself), and you pick one; `claude_config_dir` in the config does the same.
+- **Current models:** Claude Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5 (the previous generation stays selectable). Choosing *Claude* in the wizard now uses Haiku 5.5 for Background.
+- **Tested with Claude Code 2.1.** Uses its `--safe-mode` when the installed version has it (no CLAUDE.md, plugins, memory or custom agents in the router's calls), reads the end of a turn as JSON instead of matching one spelling of it, and no longer hands a surrounding Claude Code session's environment to the `claude` it starts.
+- The setup page and Models show which account Claude Code is signed in with. The address is not part of problem reports.
+
+**Also in this release** (fixed since 0.6.7, not released before)
+- The shared Codex no longer runs out of files on macOS ("Too many open files"), and a request that hits it is retried on a fresh Codex.
+- OS3's effort "none" can no longer end up in a Claude model's name.
+- Updates: short network failures are retried quietly instead of being reported; Windows downloads survive an unreachable certificate-revocation server; a standalone Codex can be updated from the router without npm; restarting the rabbit-agent waits 120 s for it to reconnect.
+
 ## 0.6.7 (2026-10-03)
 - **A streamed answer is kept once its text has been sent.** The router no longer starts silent correction calls after beginning an answer, which could leave OS3 waiting for more output and later replace the answer with different text or tool calls. Replies that have not been streamed still receive their validation and corrections.
 - **“This doesn't mean the service is unavailable” no longer triggers an availability correction.** Actual unavailability assertions elsewhere in the same reply are still checked.

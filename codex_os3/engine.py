@@ -355,7 +355,9 @@ class Turn:
             self.ev("usage_limit", str(e)[:200], "error")
             name = "Claude" if self.backend == "claude" else "Codex"
             if isinstance(e, SignedOut) and self.backend == "claude":
-                return {"role": "assistant", "content": "⚠️ Claude Code is signed out. In Terminal run `claude`, then "
+                home = self.cfg.get("claude_config_dir")  # a second account's profile: plain `claude` would open the other one
+                how = f"`CLAUDE_CONFIG_DIR={home} claude`" if home else "`claude`"
+                return {"role": "assistant", "content": f"⚠️ Claude Code is signed out. In Terminal run {how}, then "
                         "`/login`. Nothing was done."}, "stop"
             if isinstance(e, SignedOut):
                 return {"role": "assistant", "content": "⚠️ Codex could not authenticate the account. Open the "

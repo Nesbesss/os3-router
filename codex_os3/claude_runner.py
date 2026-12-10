@@ -1,7 +1,7 @@
 """Runs the official Claude Code CLI (`claude -p`, unmodified, signed in by the user with their
 own account) as a decision backend, the same way codex_runner runs `codex exec`. Same
 signature and return value as codex_runner.run."""
-import base64, json, os, re, time
+import base64, json, os, re, subprocess, time
 
 from . import platform_util
 from .codex_runner import WORKDIR, SignedOut, UsageLimit, _supervise, idle_limit, split_model, take
@@ -14,7 +14,7 @@ AUTH_RE = re.compile(r"not logged in|run /login|invalid api key|oauth token .{0,
 # Claude Code too old for the model, or no access to it: "There's an issue with the selected model (…). It may
 # not exist or you may not have access to it."
 MODEL_RE = re.compile(r"issue with the selected model|may not have access", re.I)
-EFFORTS = {"minimal": "low", "ultra": "max"}  # codex effort names without a Claude equivalent
+EFFORTS = {"none": "low", "minimal": "low", "ultra": "max"}  # codex effort names without a Claude equivalent
 
 
 def binary(cfg):
@@ -22,13 +22,48 @@ def binary(cfg):
     return platform_util.native_bin(roles.claude_path(cfg) or "claude")
 
 
-def environ(bin_path):
+# What a Claude Code session leaves in the environment of everything it starts. A router started from a
+# terminal inside Claude Code (a developer, or Claude Code installing it) would hand them on, and the
+# `claude` it runs would then behave like a child of that session instead of a run of its own.
+SESSION_ENV = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
+               "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+               "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_PID",
+               "CLAUDE_EFFORT", "AI_AGENT")
+
+
+def environ(bin_path, cfg=None):
     """npm/nvm installs are node scripts: services lack the user's PATH, so put the directory
-    of claude (where nvm also keeps node) first."""
-    env = dict(os.environ)
+    of claude (where nvm also keeps node) first. `claude_config_dir` picks the Claude Code profile
+    (which account's login is used); without it Claude Code uses its default."""
+    env = {k: v for k, v in os.environ.items() if k not in SESSION_ENV}
     env["PATH"] = os.path.dirname(os.path.realpath(bin_path)) + os.pathsep + os.path.dirname(bin_path) \
         + os.pathsep + env.get("PATH", "")
+    home = (cfg or {}).get("claude_config_dir")
+    if home:
+        home = os.path.normpath(os.path.expanduser(home))
+        if home == os.path.normpath(os.path.expanduser("~/.claude")):
+            # the default profile is only the default while the variable is absent: with it set, even to this very
+            # folder, Claude Code looks for its config and login elsewhere and says "not logged in"
+            env.pop("CLAUDE_CONFIG_DIR", None)
+        else:
+            env["CLAUDE_CONFIG_DIR"] = home
     return env
+
+
+_flags = {}  # claude binary -> the options its --help lists
+
+
+def supports(bin_path, flag):
+    """Does this Claude Code know a newer option? An unknown one is a hard error ("unknown option"), and
+    people run very different versions: asked once per binary from its own --help."""
+    if bin_path not in _flags:
+        try:
+            out = subprocess.run([bin_path, "--help"], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL,
+                                 env=environ(bin_path), **platform_util.no_window_kwargs())
+            _flags[bin_path] = set(re.findall(r"--[a-z][a-z-]+", out.stdout + out.stderr))
+        except (OSError, subprocess.SubprocessError):
+            return False  # not cached: a slow start must not switch the option off for good
+    return flag in _flags[bin_path]
 
 
 def build_cmd(cfg, model, schema=None, resume=None, keep=False):
@@ -40,6 +75,8 @@ def build_cmd(cfg, model, schema=None, resume=None, keep=False):
            "--include-partial-messages",  # streamed tokens = activity for hang detection
            "--tools", "", "--setting-sources", "project", "--strict-mcp-config",
            "--disable-slash-commands", "--system-prompt", SYSTEM]
+    if supports(cmd[0], "--safe-mode"):  # newer Claude Code: also no CLAUDE.md, plugins, memory or custom agents
+        cmd.append("--safe-mode")
     if schema:
         cmd += ["--json-schema", json.dumps(schema)]
     if resume:
@@ -47,6 +84,17 @@ def build_cmd(cfg, model, schema=None, resume=None, keep=False):
     elif not keep:
         cmd.append("--no-session-persistence")
     return cmd
+
+
+def is_result(line):
+    """The last event of a turn. (Not a substring test for one spelling: a Claude Code that prints the
+    same JSON with other spacing or key order would never be seen to finish, and every call would hang.)"""
+    if '"result"' not in line:
+        return False
+    try:
+        return json.loads(line).get("type") == "result"
+    except (ValueError, AttributeError):
+        return False
 
 
 def message(prompt, images=()):
@@ -79,7 +127,7 @@ def run(cfg, prompt, model, schema=None, alive=lambda: True, images=(), resume=N
     try:
         idle = idle_limit(cfg, split_model(model, cfg["effort"])[1], role)
         out, err, thread = _supervise(dict(cfg, hang_idle_s=idle), cmd, message(prompt, images), alive, resume,
-                                      cwd=WORKDIR, final=lambda line: '"type":"result"' in line, env=environ(cmd[0]))
+                                      cwd=WORKDIR, final=is_result, env=environ(cmd[0], cfg))
     finally:
         release()
 

@@ -8,7 +8,8 @@ from .platform_util import pid_alive
 J = "application/json"
 EDITABLE = {"model", "effort", "bind", "port", "captures", "retention_days", "jev_key",
             "webhook", "watchdog", "restart_agent", "auto_update", "no_sleep", "fallback", "share_reports",
-            "claude_bin", "engine", "stream_chat", "compact_tokens", "codex_images", "max_codex", "max_images", "role_routing", "roles"}
+            "claude_bin", "claude_config_dir", "os3_effort", "engine", "stream_chat", "compact_tokens", "codex_images",
+            "max_codex", "max_images", "max_context", "role_routing", "roles"}
 
 
 def clean_roles(value):
@@ -42,7 +43,7 @@ _cache = {}
 def cached(fn):
     """CLI checks spawn processes; the setup page polls, so reuse a result for 20 s."""
     def wrap(cfg=None, fresh=False):
-        k = (fn.__name__, (cfg or {}).get("codex_bin"), (cfg or {}).get("claude_bin"))
+        k = (fn.__name__, (cfg or {}).get("codex_bin"), (cfg or {}).get("claude_bin"), (cfg or {}).get("claude_config_dir"))
         hit = _cache.get(k)
         if not fresh and hit and time.time() - hit[0] < 20:
             return hit[1]
@@ -79,21 +80,55 @@ def codex_info(cfg=None):
     return info
 
 
+def _claude_auth(b, cfg):
+    """Who Claude Code says is signed in (`claude auth status`), for the profile in cfg. The router asks Claude
+    Code; it never opens the login itself. -> {logged_in, detail, email, plan}"""
+    from . import claude_runner
+    out = {"logged_in": None, "detail": "", "email": "", "plan": ""}
+    try:
+        s = subprocess.run([b, "auth", "status"], capture_output=True, text=True, timeout=20, cwd=config.HOME,
+                           env=claude_runner.environ(b, cfg), **platform_util.no_window_kwargs())
+        d = json.loads(s.stdout or "{}")
+        if not isinstance(d, dict):
+            return out
+        out["logged_in"] = bool(d.get("loggedIn"))
+        out["detail"] = d.get("authMethod") or ""
+        out["email"] = d.get("email") or ""
+        out["plan"] = str(d.get("planTier") or d.get("subscriptionType") or "").replace("_", " ")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return out
+
+
 @cached
 def claude_info(cfg):
     b = platform_util.native_bin(roles.claude_path(cfg))
-    info = {"path": b, "logged_in": None, "detail": ""}
+    info = {"path": b, "logged_in": None, "detail": "", "email": "", "plan": "", "home": roles.claude_home(cfg or {})}
     if not b:
         return info
-    try:
-        s = subprocess.run([b, "auth", "status"], capture_output=True, text=True, timeout=20, cwd=config.HOME,
-                           **platform_util.no_window_kwargs())
-        d = json.loads(s.stdout or "{}")
-        info["logged_in"] = bool(d.get("loggedIn"))
-        info["detail"] = d.get("authMethod") or ""
-    except (OSError, subprocess.SubprocessError, ValueError):
-        pass
+    info.update(_claude_auth(b, cfg or {}))
     return info
+
+
+_profiles = [0, None, None]  # [when, for which settings, answer]
+
+
+def claude_profiles(cfg, fresh=False):
+    """The Claude Code profiles (one folder per account) on this computer, for the account picker: each one's
+    folder, who is signed in and on which plan, and which one the router uses now. One `claude auth status`
+    per folder, so the answer is kept for a minute."""
+    b = platform_util.native_bin(roles.claude_path(cfg))
+    key = (b, cfg.get("claude_config_dir") or "")
+    if not fresh and _profiles[1] == key and time.time() - _profiles[0] < 60:
+        return _profiles[2]
+    current, default = os.path.normpath(roles.claude_home(cfg)), os.path.normpath(os.path.expanduser("~/.claude"))
+    out = []
+    for d in roles.claude_homes(cfg) if b else []:
+        a = _claude_auth(b, dict(cfg, claude_config_dir=d))
+        out.append({"dir": d, "default": d == default, "current": d == current, "logged_in": bool(a["logged_in"]),
+                    "email": a["email"], "plan": a["plan"]})
+    _profiles[:] = [time.time(), key, out]
+    return out
 
 
 def uses_claude(cfg):
@@ -111,7 +146,9 @@ def doctor(cfg):
         extra = [{"check": "Claude Code installed", "ok": bool(k["path"]),
                   "detail": k["path"] or "see https://code.claude.com (a role uses a Claude model)"},
                  {"check": "Claude Code logged in (your own account)", "ok": bool(k["logged_in"]),
-                  "detail": k["detail"] or "run: claude, then /login"}]
+                  # (no email here: these checks travel in problem reports)
+                  "detail": (k["detail"] + (f" · profile {k['home']}" if cfg.get("claude_config_dir") else "")) if k["logged_in"]
+                  else "run: claude, then /login" + (f" (with CLAUDE_CONFIG_DIR={k['home']})" if cfg.get("claude_config_dir") else "")}]
     return extra + [
         {"check": "Codex CLI installed", "ok": bool(c["path"]) and not c.get("error"), "detail": c.get("error") or c["path"] or "npm i -g @openai/codex"},
         {"check": f"Codex CLI version ≥ {MIN_CODEX}", "ok": _ver(c["version"]) >= _ver(MIN_CODEX),
@@ -120,12 +157,13 @@ def doctor(cfg):
         {"check": "Codex logged in (ChatGPT subscription)", "ok": bool(c["logged_in"]),
          "detail": c.get("login_detail") or "run: codex login"},
         {"check": "rabbit-agent installed on this machine", "ok": os3.installed(),
-         "detail": "install the OS3 node on this machine first" if not os3.installed() else "~/.rabbit-agent"},
+         "detail": "connect this computer in OS3 first (settings → devices → rabbit agents, or sign in to the rabbit OS3 app)"
+         if not os3.installed() else "~/.rabbit-agent" + (" (run by the rabbit OS3 app)" if os3.app_owned() else "")},
         {"check": "rabbit-agent connected", "ok": a.get("status") == "connected" and a.get("running"),
          "detail": f"{a.get('status')} pid {a.get('pid')} v{a.get('version')}" if a else "no status file"},
         {"check": "OS3 has called this router", "ok": bool(first["n"]),
          "detail": f"last request {time.strftime('%H:%M:%S', time.localtime(first['l']))}" if first["n"]
-         else "not yet — save the connection in OS3 (Settings → API keys)"},
+         else "not yet — add the router in OS3 (settings → model & billing → add provider → Local model)"},
     ]
 
 
@@ -233,9 +271,11 @@ def handle(method, path, data, q, cfg):
                      "usage_limit": store.kv_get("usage_limit"), "agent": os3.status(),
                      "watchdog": wd, "running": running, "model": cfg["model"],
                      "no_sleep": bool(cfg["no_sleep"]), "sleep_supported": sys.platform in sleep_control.SUPPORTED,
-                     # 127.1 = 127.0.0.1: rabbit's firewall blocks saving a connection whose body contains
-                     # http://localhost or http://127.0.0.1 (HTTP 403 in OS3's models and connections)
-                     "endpoint": f"http://127.1:{cfg['port']}/v1"}, J
+                     "claude": claude_info(cfg) if uses_claude(cfg) else None,
+                     "os3_model": roles.ROUTER_MODEL,
+                     # OS3's own presets are http://localhost:<port>/v1 now; rabbit's firewall used to refuse
+                     # that spelling (HTTP 403 when saving), which is what http://127.1:<port>/v1 got around
+                     "endpoint": f"http://localhost:{cfg['port']}/v1", "endpoint_alt": f"http://127.1:{cfg['port']}/v1"}, J
     if path == "updates":
         from . import updater
         if method == "GET":
@@ -338,6 +378,9 @@ def handle(method, path, data, q, cfg):
         return 200, roles.available_models(), J
     if method == "GET" and path == "doctor":
         return 200, doctor(cfg), J
+    if method == "GET" and path == "claude":  # which Claude Code account the router runs on, and the others to pick from
+        return 200, {"info": claude_info(cfg, fresh=q.get("fresh") == "1"),
+                     "profiles": claude_profiles(cfg, fresh=q.get("fresh") == "1")}, J
     if method == "GET" and path == "config":
         c = dict(cfg)
         c["sleep_supported"] = sys.platform in sleep_control.SUPPORTED
@@ -369,6 +412,22 @@ def handle(method, path, data, q, cfg):
             upd["claude_bin"] = os.path.expanduser(str(upd["claude_bin"]).strip())
             if upd["claude_bin"] and not os.path.isfile(upd["claude_bin"]):
                 return 400, {"error": "no such file: " + upd["claude_bin"]}, J
+        if "claude_config_dir" in upd:  # which Claude Code profile (account); empty = Claude Code's default
+            d = str(upd["claude_config_dir"] or "").strip()
+            d = os.path.normpath(os.path.expanduser(d)) if d else ""
+            default = os.path.normpath(os.path.expanduser("~/.claude"))
+            if d and d != default and not os.path.isdir(d):
+                return 400, {"error": "no such folder: " + d}, J
+            if d == default and not os.environ.get("CLAUDE_CONFIG_DIR"):
+                d = ""  # Claude Code's own default: nothing to set (kept only to undo a CLAUDE_CONFIG_DIR of the service)
+            upd["claude_config_dir"] = d
+        if "max_context" in upd:
+            try:
+                upd["max_context"] = max(0, int(upd["max_context"] or 0))
+            except (TypeError, ValueError):
+                return 400, {"error": "max_context must be a number of tokens (0 = each model's own)"}, J
+        if "os3_effort" in upd:
+            upd["os3_effort"] = bool(upd["os3_effort"])
         if "roles" in upd:
             upd["roles"] = dict(cfg.get("roles") or {}, **clean_roles(upd["roles"]))
         if "fallback" in upd:  # empty model = no fallback for that role
