@@ -150,11 +150,13 @@ fi
 curl -fsS -m 15 -o /dev/null https://github.com 2>/dev/null \
   || die "can't reach github.com: check the internet connection (or a proxy / firewall) and re-run"
 ok "$( [ "$OS" = Darwin ] && echo "macOS $(sw_vers -productVersion 2>/dev/null)" || echo "Linux" ) · $(uname -m) · online"
-if [ -f "$HOME/.rabbit-agent/runtime/rabbit-agent.status.json" ]; then
-  ok "rabbit OS3 node found on this machine"
+# (the rabbit OS3 desktop app can run the agent itself: its status file then has another name, the folder is the same)
+if [ -f "$HOME/.rabbit-agent/connection.json" ] || ls "$HOME"/.rabbit-agent/runtime/*.status.json >/dev/null 2>&1; then
+  ok "this computer is connected to OS3 (rabbit-agent found)"
 else
-  warn "no rabbit OS3 node on this machine yet: add this machine in OS3 (Settings → add device) too;"
-  note "the router must run on the same machine you pick as the LLM device in OS3"
+  warn "this computer isn't connected to OS3 yet: sign in to the rabbit OS3 app on it, or in OS3 open"
+  note "settings → devices → rabbit agents → register rabbit agent. The router must run on the computer"
+  note "you pick as the device of OS3's Local model"
 fi
 
 # --------------------------------------------------------------------------- python

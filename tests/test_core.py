@@ -495,12 +495,14 @@ class ClaudeBackendTest(unittest.TestCase):
 
     def test_cmd_and_limits(self):
         from codex_os3 import claude_runner as C
-        cmd = C.build_cmd({"effort": "medium"}, "claude-opus-5-5-ultra", {"type": "object"})
-        self.assertEqual(cmd[cmd.index("--model") + 1], "claude-opus-5-5")
-        self.assertEqual(cmd[cmd.index("--effort") + 1], "max")
-        self.assertEqual(cmd[cmd.index("--tools") + 1], "")
-        self.assertIn("--no-session-persistence", cmd)
-        self.assertIn("--resume", C.build_cmd({"effort": "low"}, "claude-sonnet-5", resume="abc"))
+        with mock.patch.object(C, "supports", return_value=False):  # (never ask whatever claude this machine has)
+            cmd = C.build_cmd({"effort": "medium"}, "claude-opus-5-5-ultra", {"type": "object"})
+            self.assertEqual(cmd[cmd.index("--model") + 1], "claude-opus-5-5")
+            self.assertEqual(cmd[cmd.index("--effort") + 1], "max")
+            self.assertEqual(cmd[cmd.index("--tools") + 1], "")
+            self.assertIn("--no-session-persistence", cmd)
+            self.assertNotIn("--safe-mode", cmd)
+            self.assertIn("--resume", C.build_cmd({"effort": "low"}, "claude-sonnet-5", resume="abc"))
         rl = C.limits({"unifiedWindows": {"five_hour": {"utilization": 0.39, "resetsAt": 1},
                                           "seven_day": {"utilization": 0.44, "resetsAt": 2}}})
         self.assertEqual((rl["primary"]["used_percent"], rl["secondary"]["window_minutes"]), (39.0, 10080))
@@ -698,7 +700,7 @@ class SetupChoiceTest(unittest.TestCase):
         from codex_os3 import onboarding as O
         c = self.apply(self.cfg(), "claude")
         self.assertEqual({k: v["model"] for k, v in c["roles"].items()},
-                         {"chat": "claude-sonnet-5-5", "worker": "claude-sonnet-5-5", "background": "claude-haiku-4-5"})
+                         {"chat": "claude-sonnet-5-5", "worker": "claude-sonnet-5-5", "background": "claude-haiku-5-5"})
         self.assertEqual((O.choice(c), O.backends(c)), ("claude", {"claude"}))
         b = self.apply(self.cfg(), "both")
         self.assertEqual(O.choice(b), "both")
@@ -1042,8 +1044,8 @@ class FdLimitTest(unittest.TestCase):
 
 class ClaudeEffortTest(unittest.TestCase):
     """OS3's "none" slider reached the Claude CLI as the model name claude-haiku-5-5-none."""
-    def cfg(self, **roles):
-        return {"model": "gpt-6-luna", "effort": "medium", "role_routing": True, "roles": roles}
+    def cfg(self, **roles):  # (os3_effort: these cases are about what happens when OS3's effort is the one used)
+        return {"model": "gpt-6-luna", "effort": "medium", "role_routing": True, "roles": roles, "os3_effort": True}
 
     def test_none_on_a_listed_claude_role_becomes_its_lowest_level(self):
         from codex_os3 import roles
@@ -1125,9 +1127,28 @@ class UpdaterTest(unittest.TestCase):
 
 
 class EffortTest(unittest.TestCase):
-    def test_os3_slider_wins(self):
-        from codex_os3 import roles
+    def test_the_apps_effort_is_used(self):
+        """OS3 sends an effort with every request, also when nobody chose one there ("default": it picks, usually
+        low or none). On a real router the workers were set to xhigh in the app and ran at low for weeks."""
+        from codex_os3 import config, roles
+        self.assertFalse(config.DEFAULTS["os3_effort"])
         cfg = {"role_routing": True, "model": "gpt-6-luna", "effort": "medium",
+               "roles": {"worker": {"model": "gpt-6-sol", "effort": "xhigh"}, "chat": {"model": "gpt-6-luna", "effort": "medium"}},
+               "fallback": {"worker": {"model": "gpt-6-luna", "effort": "high"}}}
+        self.assertEqual(roles.pick(cfg, "worker", "gpt-6-luna", "low"), "gpt-6-sol-xhigh")
+        self.assertEqual(roles.pick(cfg, "chat", "gpt-6-luna", "none"), "gpt-6-luna-medium")
+        self.assertEqual(roles.pick_fallback(cfg, "worker", "low"), "gpt-6-luna-high")
+        # a role without an effort of its own still takes OS3's before the general default
+        cfg["roles"]["chat"] = {"model": "gpt-6-luna"}
+        self.assertEqual(roles.pick(cfg, "chat", "gpt-6-luna", "high"), "gpt-6-luna-high")
+        self.assertEqual(roles.pick(cfg, "chat", "gpt-6-luna"), "gpt-6-luna-medium")
+        # one model for everything: the id decides, OS3's effort doesn't
+        self.assertEqual(roles.pick(dict(cfg, role_routing=False), "worker", "gpt-6-luna", "high"), "gpt-6-luna")
+        self.assertEqual(roles.pick(dict(cfg, role_routing=False), "worker", "gpt-6-luna-low", "high"), "gpt-6-luna-low")
+
+    def test_os3_slider_wins_when_asked_to(self):
+        from codex_os3 import roles
+        cfg = {"role_routing": True, "model": "gpt-6-luna", "effort": "medium", "os3_effort": True,
                "roles": {"worker": {"model": "gpt-6-sol", "effort": "medium"}}}
         self.assertEqual(roles.requested_effort({"reasoning_effort": "xhigh"}), "xhigh")
         self.assertEqual(roles.requested_effort({"reasoning": {"effort": "High"}}), "high")

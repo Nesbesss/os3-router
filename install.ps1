@@ -121,10 +121,11 @@ Step "Checking this machine"
 try { Invoke-WebRequest "https://github.com" -UseBasicParsing -TimeoutSec 15 -Method Head | Out-Null }
 catch { Die "can't reach github.com: check the internet connection (or a proxy / firewall) and re-run" }
 Ok "Windows $([Environment]::OSVersion.Version) - $env:PROCESSOR_ARCHITECTURE - online"
-if (Test-Path (Join-Path $env:USERPROFILE ".rabbit-agent")) { Ok "rabbit OS3 node found on this machine" }
+if (Test-Path (Join-Path $env:USERPROFILE ".rabbit-agent")) { Ok "this computer is connected to OS3 (rabbit-agent found)" }
 else {
-    Warn "no rabbit OS3 node on this machine yet: add this machine in OS3 (Settings -> add device) too;"
-    Note "the router must run on the same machine you pick as the LLM device in OS3"
+    Warn "this computer isn't connected to OS3 yet: sign in to the rabbit OS3 app on it, or in OS3 open"
+    Note "settings -> devices -> rabbit agents -> register rabbit agent. The router must run on the computer"
+    Note "you pick as the device of OS3's Local model"
 }
 
 Step "Python"

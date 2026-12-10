@@ -72,7 +72,7 @@ def _set_role_model(cfg, role="", model="", effort=""):
 
 ACTIONS = {
     "update_codex": ("Update the Codex CLI", lambda cfg: update_codex(cfg)),
-    "restart_agent": ("Restart the rabbit-agent (OS3 node)", lambda cfg: os3.restart_agent()),
+    "restart_agent": ("Restart the rabbit-agent (this computer's link to OS3)", lambda cfg: os3.restart_agent()),
     "reload_router": ("Restart the router (OS3 keeps working)",
                       lambda cfg: (ui_api.request_reload(), (True, "router restart requested"))[1]),
     "update_router": ("Install the newest os3-router now",
@@ -156,17 +156,22 @@ def selftest(cfg):
 # -- help desk -------------------------------------------------------------------
 
 GUIDE = """os3-router lets rabbit OS3 use the user's Codex (ChatGPT) or Claude Code subscription.
-How it works: OS3 cloud -> rabbit-agent (the OS3 node on this machine) -> os3-router on http://localhost:<port>/v1
--> codex exec / claude -p. The router must run on the SAME machine that is picked as "device" in OS3's connection.
-Correct OS3 setup: Settings -> api keys -> provider "Local model" -> device = this machine -> endpoint
-http://localhost:<port>/v1 (the ollama preset fills 11434, which is WRONG) -> model id e.g. gpt-6-luna (only a label
-when "pick a model per role" is on) -> api key = the router's key -> save connection. An existing local connection
-can't be edited: "delete connection", then add it again.
-Common problems: wrong port (11434 instead of 11435); wrong device (router not on that device); old connection / old
-api key (router sees wrong-key calls); Codex CLI too old ("requires a newer version"); Codex or Claude Code not logged
-in; usage limit reached (wait for reset or switch a role to the other subscription); rabbit-agent disconnected or its
-LLM tunnel stuck (restart it); on macOS the router was installed over SSH (must be run in Terminal on the Mac itself);
-Windows: WinError 193 was fixed in 0.2.5 (update)."""
+How it works: OS3 cloud -> rabbit-agent (on this computer; installed by rabbit's command or run by the rabbit OS3
+desktop app) -> os3-router on http://localhost:<port>/v1 -> codex / claude -p. The router must run on the SAME
+computer that is picked as "device" in OS3's Local model.
+Correct OS3 setup (OS3's settings were reorganised in late 2026; "api keys" is now "model & billing", and computers
+are under devices -> rabbit agents): settings -> model & billing -> add provider -> provider "Local model" -> device =
+this computer (it must say "online") -> endpoint http://localhost:<port>/v1 (the Ollama preset fills port 11434, which
+is WRONG; if OS3 answers HTTP 403 when saving, write it as http://127.1:<port>/v1) -> model id os3-router (any id
+works; it only decides the model when "pick a model per role" is off) -> api key = the router's key -> advanced:
+context window 200000, max output tokens left blank -> save connection. Then under "models" both tiers (main and
+background) must use the Local model. A Local model can't be edited: delete it under providers and add it again.
+Common problems: wrong port (11434 instead of the router's); wrong device (router not on that device); this computer
+was registered with OS3 again and got a new device id (delete the Local model and add it again); old api key (router
+sees wrong-key calls); Codex CLI too old ("requires a newer version"); Codex or Claude Code not logged in, or Claude
+Code logged in to a different account than the one the router uses (Models -> Claude account); usage limit reached
+(wait for reset or switch a role to the other subscription); rabbit-agent disconnected or its LLM tunnel stuck
+(restart it); on macOS the router was installed over SSH (must be run in Terminal on the Mac itself)."""
 
 SCHEMA = {"type": "object", "additionalProperties": False,
           "required": ["summary", "cause", "steps", "actions"],
@@ -189,7 +194,9 @@ def context(cfg):
         "router_version": __version__, "os": f"{platform.system()} {platform.release()}", "python": sys.version.split()[0],
         "setup_steps": onboarding.status(cfg)["steps"],
         "checks": ui_api.doctor(cfg),
-        "settings": {k: cfg.get(k) for k in ("port", "bind", "model", "effort", "role_routing", "roles", "auto_update")},
+        "settings": {k: cfg.get(k) for k in ("port", "bind", "model", "effort", "role_routing", "roles", "auto_update", "os3_effort")},
+        "claude_profile": "custom" if cfg.get("claude_config_dir") else "default",
+        "rabbit_agent_run_by": "the rabbit OS3 app" if os3.app_owned() else "rabbit's install command",
         "models_available": [m["slug"] for m in roles.available_models()],
         "wrong_key_calls": store.kv_get("auth_fail"),
         "usage_limit": store.kv_get("usage_limit"),
@@ -214,7 +221,7 @@ def diagnose(cfg, problem, step=""):
                   "set_role_model: {\"role\": \"chat|worker|background\", \"model\": \"<slug>\", \"effort\": \"low|medium|high\"}. "
                   "Never suggest actions that aren't needed.")
         t, used = time.time(), None
-        for model, runner in (("gpt-6-luna-medium", codex_runner), ("claude-haiku-4-5-low", None)):
+        for model, runner in (("gpt-6-luna-medium", codex_runner), ("claude-haiku-5-5-low", None)):
             if runner is None:
                 if not roles.claude_installed(cfg):
                     break

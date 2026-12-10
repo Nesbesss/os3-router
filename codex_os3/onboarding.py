@@ -15,7 +15,7 @@ ROLE_KEYS = ("chat", "worker", "background")
 # what "Claude" means for each role: Sonnet is the balanced one, Haiku the light one for the often-run background calls
 CLAUDE_ROLES = {"chat": {"model": "claude-sonnet-5-5", "effort": "medium"},
                 "worker": {"model": "claude-sonnet-5-5", "effort": "medium"},
-                "background": {"model": "claude-haiku-4-5", "effort": "low"}}
+                "background": {"model": "claude-haiku-5-5", "effort": "low"}}
 
 
 def backends(cfg, fallbacks=True):
@@ -80,10 +80,14 @@ def engine_step(cfg):
                         "machine. Install it (code.claude.com), then open it once and log in. (The copy inside the "
                         "Claude desktop app counts too.) Or go back and choose ChatGPT.")
         if not k["logged_in"]:
-            return dict(step, state="error", detail="Claude Code isn't logged in. Open a terminal, run `claude`, then "
-                        "type /login and follow the steps.")
+            other = cfg.get("claude_config_dir")
+            return dict(step, state="error", detail="Claude Code isn't logged in" +
+                        (f" in the profile the router uses ({k.get('home')}). Pick another account in the app under "
+                         f"Models, or open a terminal and run `CLAUDE_CONFIG_DIR={k.get('home')} claude`, then type /login."
+                         if other else ". Open a terminal, run `claude`, then type /login and follow the steps."))
+    who = f"Claude Code, logged in{' as ' + k['email'] if uses_claude and k.get('email') else ''}" if uses_claude else ""
     if "codex" not in need:
-        return dict(step, state="ok", detail="Claude Code, logged in")
+        return dict(step, state="ok", detail=who)
     c = ui_api.codex_info(cfg)
     if c.get("error"):
         return dict(step, state="error", detail=c["error"], action="update_codex")
@@ -96,15 +100,19 @@ def engine_step(cfg):
     if not c["logged_in"]:
         return dict(step, state="error", detail="Codex isn't logged in to your ChatGPT account. Open a terminal and "
                     "run: codex login")
-    return dict(step, state="ok", detail=f"Codex {c['version']}, logged in" + (" · Claude Code logged in" if uses_claude else ""))
+    return dict(step, state="ok", detail=f"Codex {c['version']}, logged in" + (" · " + who if uses_claude else ""))
 
 
 def node_step():
-    step = {"id": "node", "title": "OS3 node on this machine"}
+    step = {"id": "node", "title": "This computer is connected to OS3"}
     if not os3.installed():
-        return dict(step, state="error", detail="This machine isn't an OS3 device yet. In OS3, add this computer as a "
-                    "device first (rabbit's node installer). The router must run on the device you pick in OS3.")
+        return dict(step, state="error", detail="This computer isn't connected to OS3 yet. Sign in to the rabbit OS3 "
+                    "app on it (it connects the computer by itself), or in OS3 open settings → devices → rabbit agents → "
+                    "register rabbit agent and run the command it shows. The router must run on the device you pick in OS3.")
     a = os3.status() or {}
+    if a.get("needs_relink"):
+        return dict(step, state="error", detail="This computer is no longer linked to your OS3 account. Open the rabbit "
+                    "OS3 app and sign in, or register it again in OS3 (settings → devices → rabbit agents).")
     if a.get("status") == "connected" and not a.get("running"):
         return dict(step, state="error", detail="The saved agent status says connected, but its recorded "
                     "process could not be verified. Check the OS3 node status on this machine.")
@@ -125,7 +133,16 @@ def connection_step(cfg):
                else "with a wrong API key")
         return dict(step, state="error", problem="wrong_key",
                     detail=f"OS3 reached the router {_ago(fail['ts'])}, but {why}; the router's key ends in …{key_end}. "
-                           "In OS3, delete the connection and add it again with the key below.")
+                           "In OS3 (settings → model & billing → providers), delete the Local model and add it again "
+                           "with the key below.")
+    seen, now_id = store.kv_get("os3_node"), os3.node_id()
+    if last and seen and now_id and seen != now_id:
+        # every request since would have updated `seen`: nothing has arrived under the new id
+        return dict(step, state="error", problem="new_device",
+                    detail="This computer was connected to OS3 again and got a new device id; nothing has reached the "
+                           f"router since (last request {_ago(last)}). OS3's Local model still points at the old device: "
+                           "in OS3 open settings → model & billing → providers, delete it and add it again (choose this "
+                           "computer under device).")
     if last:
         return dict(step, state="ok", detail=f"OS3 is using the router (last request {_ago(last)})")
     return dict(step, state="waiting", detail="Waiting for OS3… Follow the steps below, then press “save connection” in OS3.")
@@ -136,7 +153,7 @@ def models_step(cfg):
     if cfg.get("role_routing", True):
         r = cfg.get("roles") or {}
         used = " · ".join(f"{lbl}: {names.get((r.get(k) or {}).get('model'), (r.get(k) or {}).get('model') or cfg['model'])}"
-                          for k, lbl in (("chat", "Small"), ("worker", "Standard"), ("background", "Background")))
+                          for k, lbl in ((k, roles.LABEL[k]) for k in ROLE_KEYS))
     else:
         used = f"{names.get(cfg['model'], cfg['model'])} for everything"
     return {"id": "models", "title": "Models", "state": "ok", "detail": used}
@@ -146,5 +163,7 @@ def status(cfg):
     steps = [engine_step(cfg), node_step(), connection_step(cfg), models_step(cfg)]
     current = next((s["id"] for s in steps if s["state"] != "ok"), None)
     return {"steps": steps, "current": current, "done": current is None,
-            "key": cfg.get("api_key"), "port": cfg["port"], "model": cfg["model"],
+            "key": cfg.get("api_key"), "port": cfg["port"], "model": cfg["model"], "os3_model": roles.ROUTER_MODEL,
+            "endpoint": f"http://localhost:{cfg['port']}/v1", "endpoint_alt": f"http://127.1:{cfg['port']}/v1",
+            "agent_app": os3.app_owned(),
             "engines": engines(cfg), "host": socket.gethostname(), "share_reports": cfg.get("share_reports"), "problem": next((s.get("problem") for s in steps if s.get("problem")), None)}

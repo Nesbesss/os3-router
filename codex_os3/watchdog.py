@@ -114,7 +114,13 @@ def rules(s):
         elif quick and resp["ago_s"] > QUIET_S * 2:
             out.append({"kind": "stalled", "level": "warn", "action": None,
                         "msg": f"no follow-up for {resp['ago_s']}s after {', '.join(resp['calls'][:4])}"})
-    if agent and not agent.get("running") and os3.installed():
+    if agent.get("needs_relink"):
+        # OS3 unlinked this computer (removed under rabbit agents, or signed out of the rabbit OS3 app): a restart
+        # can't bring it back, and trying every ten minutes only fills the log
+        out.append({"kind": "agent_unlinked", "level": "warn", "action": None,
+                    "msg": "this computer is no longer linked to your OS3 account: open the rabbit OS3 app and sign in, "
+                           "or register it again in OS3 (settings → devices → rabbit agents)"})
+    elif agent and not agent.get("running") and os3.installed():
         out.append({"kind": "agent_down", "level": "error", "action": "restart_agent",
                     "msg": "rabbit-agent is not running"})
     elif agent.get("status") not in (None, "connected") and (s.get("agent_status_age_s") or 0) >= DISCONNECTED_S:
@@ -176,7 +182,7 @@ def tick(cfg):
             fb = any((cfg.get("fallback") or {}).values())
             desktop(f["msg"] + (": the fallback model takes over at 100%" if fb else
                                        ": set a fallback model in os3-router's Settings"), key=f["key"])
-        if f["action"] is None and _recent(f["kind"], 3 * 3600 if f["kind"] == "limit_high" else DEDUPE_S):
+        if f["action"] is None and _recent(f["kind"], 3 * 3600 if f["kind"] in ("limit_high", "agent_unlinked") else DEDUPE_S):
             continue
         acted = None
         if f["action"] == "restart_agent" and cfg.get("restart_agent"):
@@ -203,7 +209,8 @@ def keepalive(stop=None):
     while not (stop and stop.is_set()):
         try:
             a = os3.status()
-            why = ("not running" if a and not a.get("running") else
+            why = (None if a.get("needs_relink") else  # unlinked in OS3: only signing in again helps
+                   "not running" if a and not a.get("running") else
                    f"{a.get('status')} for {int(os3.status_age())} s"
                    if a.get("status") not in (None, "connected") and os3.status_age() >= DISCONNECTED_S else None)
             if why and os3.installed() and not _recent("restart_agent", 300, source="keepalive"):

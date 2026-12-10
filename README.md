@@ -4,9 +4,13 @@
 
 Use your **Codex / ChatGPT subscription** and/or your **Claude Code** login as the LLM for **rabbit OS3**:
 chat, tool calling, workers, browser and computer use, and **image generation and editing**, all on the
-subscription you already pay for. Mix them per role, e.g. `gpt-6-luna` for the main chat and `claude-sonnet-5`
+subscription you already pay for. Mix them per role, e.g. `gpt-6-luna` for the main chat and `claude-sonnet-5-5`
 for the workers. It includes the OS3 Router app, token and limit tracking, a watchdog that repairs a stuck
 rabbit-agent, and automatic updates.
+
+**Up to date with (0.7, December 2026):** OS3's reorganised settings (**settings → model & billing**, tiers
+*main* and *background*), the **rabbit OS3 desktop app** (also when it runs the rabbit-agent itself), and
+**Claude Code 2.1** (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5; choose which of your Claude accounts is used).
 
 **Highlights**
 - **Your subscription, not an API bill:** Codex (ChatGPT Plus/Pro) and Claude Code logins, per role
@@ -32,7 +36,8 @@ OS3 cloud ──▶ rabbit-agent (your machine) ──▶ os3-router (localhost:
 
 ## Install
 
-On the machine that runs your OS3 node (rabbit-agent), in a terminal **on that machine** (not over SSH):
+On a computer that is connected to OS3 (it runs the rabbit OS3 app, or the rabbit-agent from OS3's
+**settings → devices → rabbit agents**), in a terminal **on that computer** (not over SSH):
 
 **macOS / Linux**
 ```sh
@@ -46,48 +51,63 @@ irm https://raw.githubusercontent.com/Nesbesss/os3-router/main/install.ps1 | iex
 
 The installer:
 1. uses Python 3.9+ if the machine has it, otherwise downloads a private Python just for the router (nothing else on the system changes); installs the Codex CLI with OpenAI's own installer if needed (no Node.js required) and signs you in (with a link + code when there is no browser, e.g. over SSH); if Claude Code is installed, it is detected too. If a step fails it tells you which one and what to do, and everything it printed is saved in `~/.codex-os3/install.log`
-2. checks that the rabbit-agent (OS3 node) is on this machine
+2. checks that this computer is connected to OS3 (the rabbit-agent, whether rabbit's install command or the rabbit OS3 app runs it)
 3. installs the router as a service (launchd / systemd / Task Scheduler) that starts at login and restarts on crashes
 4. installs the **OS3 Router app** (macOS) or tray icon (Windows)
 5. opens the setup page and **waits until OS3 connects**
 
-Then open the dashboard (`http://localhost:11435`): the **setup wizard** walks you through OS3 step by step
-with screenshots, checks each step live, and has a **Test my setup** button. In short, in OS3 go to
-**Settings → API keys**, provider **local** (Local model), and enter:
+Then open the dashboard (`http://localhost:11435`): the **setup wizard** walks you through OS3 step by step,
+draws each OS3 screen with your own values, checks each step live, and has a **Test my setup** button. In
+short, in OS3 go to **settings → model & billing → add provider**, choose the provider **Local model**, and enter:
 
 | field | value |
 |---|---|
-| device | **this machine** (the one you installed on) |
-| endpoint | `http://127.1:11435/v1` (the same as 127.0.0.1; rabbit's firewall rejects `http://localhost` when saving, see Troubleshooting) |
-| model id | `gpt-6-luna` (see [Models](#models)) |
-| api key | shown by the installer and on the setup page |
-| context window (advanced) | `200000` |
+| device | **this computer** (the one you installed on); it must say *online* |
+| endpoint | `http://localhost:11435/v1` (OS3 fills in Ollama's port 11434: replace it) |
+| model id | `os3-router` (only a name; see [Models](#models)) |
+| api key (optional) | shown by the installer and on the setup page; OS3 calls it optional, the router needs it |
+| advanced → context window (tokens) | `200000` |
+| advanced → max output tokens | leave empty |
 
-**Pick models per role.** OS3's local mode only lets you set one model, but the router knows who is
-asking, so you can choose a model for each role in the dashboard (Settings → Models), like OS3's picker
-for cloud providers:
+Press **save connection**, then check **models** on the same page: both tiers, **main** and **background**,
+must have your *local model* under **key**. OS3 only fills in a tier that was still empty, so after using
+another provider you switch them yourself.
+
+> OS3 before late 2026 called this page **api keys** and had one connection instead of a list of providers.
+> The router works with both; only the labels differ.
+
+**Pick models per role.** OS3 gives a Local model one model id for everything, but the router knows who is
+asking, so you choose a model for each role in the app (Models):
 
 | role | used for | default |
 |---|---|---|
-| **Small** | the main chat you talk to | `gpt-6-luna` · medium |
-| **Standard** | workers that carry out tasks (shell, files, computer use) | `gpt-6-sol` · medium |
+| **Chat** | the main chat you talk to | `gpt-6-luna` · medium |
+| **Workers** | workers that carry out tasks (shell, files, computer use) | `gpt-6-sol` · medium |
 | **Background** | memory, fact extraction and reply review (frequent, light) | `gpt-6-luna` · low |
+
+(The roles are the router's own and are named after what the calls do. OS3's two tiers, *main* and
+*background*, used to be called *standard* and *small*; with a Local model both go to the router anyway.)
 
 The Codex list comes from your Codex account, so new models show up by themselves; Claude models appear
 when Claude Code is installed. The dashboard shows token use per role.
+
+**Effort.** The effort you set per role in the app is the one used. OS3 sends a reasoning effort with every
+request, also when its own setting is left on *default*, and that used to silently override the app. If you
+do set efforts in OS3 and want those to count for chat and workers, switch on **Let OS3 decide the effort**
+under Models.
 
 **Several nodes?** Install the router on **one** machine, ideally the one that is always on, and
 pick it as the LLM device. Tasks still run on every node. No Tailscale, ngrok, or open ports are needed,
 because rabbit relays model calls through the rabbit-agent of the device you picked.
 
-**Other OS3 machines** (nodes that don't run the router) can get a small keep-alive that reconnects their
+**Other OS3 machines** (computers that don't run the router) can get a small keep-alive that reconnects their
 rabbit-agent after sleep or a lost connection:
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Nesbesss/os3-router/main/install.sh | bash -s -- --node-only
 ```
 
-**Fallback at the usage limit.** In Settings → Models, give a role a fallback model (e.g. Standard:
-`gpt-6-sol`, fallback `claude-sonnet-5`). When a subscription hits its limit, the same request is retried on
+**Fallback at the usage limit.** In Settings → Models, give a role a fallback model (e.g. Workers:
+`gpt-6-sol`, fallback `claude-sonnet-5-5`). When a subscription hits its limit, the same request is retried on
 the fallback, OS3 keeps working, and the router tries the main model again every 15 minutes.
 
 **Get help (Self fix).** Describe the problem in the dashboard; the router adds its own diagnostics (checks,
@@ -192,8 +212,9 @@ password). You only do this once; router updates don't replace the app.
 **Watchdog.** The rabbit-agent's LLM tunnel can die silently: it still says "connected" and still runs
 commands, but OS3's model requests never arrive, and every task fails with *"Local LLM device can't be
 reached"*. The watchdog detects this from hard evidence (our reply asked OS3 to run tools, the agent ran them
-or aborted the task, and no follow-up request came) and restarts the agent **through its own scheduler**,
-so on macOS it keeps its Accessibility and Screen Recording permissions. It acts at most once per stalled reply
+or aborted the task, and no follow-up request came) and restarts the agent **through whatever runs it** (the
+rabbit OS3 app's own background service, or the scheduler job of rabbit's install command), so on macOS it keeps
+its Accessibility and Screen Recording permissions. It acts at most once per stalled reply
 and ignores normal waits (`ask_user`, `wait`, workers). It also warns about usage limits and unstable Codex
 connections, and can post alerts to a webhook (e.g. `https://ntfy.sh/<topic>`).
 
@@ -209,39 +230,55 @@ model list), so it may differ per account and changes when OpenAI adds models. T
 
 | model | Codex's description | good for |
 |---|---|---|
-| `gpt-6-luna` | Fast and affordable model for easier tasks | **Small** (main chat) and **Background**; clean tool calls |
-| `gpt-6-sol` | Workhorse model for coding and everyday work | **Standard** (workers): multi-step tasks, computer use |
+| `gpt-6-luna` | Fast and affordable model for easier tasks | **Chat** and **Background**; clean tool calls |
+| `gpt-6-sol` | Workhorse model for coding and everyday work | **Workers**: multi-step tasks, computer use |
 | `gpt-6-astra` | Frontier intelligence for the most demanding work | hard worker tasks; uses the most of your limit |
 | `gpt-5.6-luna` / `gpt-5.6-sol` / `gpt-5.5` | older generations | fallback |
-| `claude-sonnet-5` | Claude Code · balanced | **Standard** (workers) |
-| `claude-opus-5-5` / `claude-fable-5-1` | Claude Code · most capable | hard worker tasks; uses the most of your limit |
-| `claude-haiku-4-5` | Claude Code · fastest | **Background** |
+| `claude-sonnet-5-5` | Claude Code · fast and capable | **Chat** and **Workers** |
+| `claude-haiku-5-5` | Claude Code · fastest and lightest | **Background** |
+| `claude-opus-5-5` | Claude Code · very capable | hard worker tasks; uses more of your limit |
+| `claude-fable-5-2` | Claude Code · the most capable | the hardest tasks; uses the most of your limit and isn't in every plan |
+| `claude-fable-5-1` / `claude-sonnet-5` / `claude-haiku-4-5` | the previous generation | still selectable |
 
 Each model offers its own **effort** levels (from `low` up to `max` or `ultra`); higher is slower and uses
-more of your 5-hour and weekly limits. Suggested starting point: Small = `gpt-6-luna` medium,
-Standard = `gpt-6-sol` medium, Background = `gpt-6-luna` low.
+more of your 5-hour and weekly limits. Suggested starting point: Chat = `gpt-6-luna` medium,
+Workers = `gpt-6-sol` medium, Background = `gpt-6-luna` low.
 
 What we measured with computer use (small sample, your mileage may vary): `gpt-6-luna` occasionally
 **misreads digits in screenshots** (226295 → 26295), while `gpt-5.6-luna` read them correctly. If a
 worker task depends on exact numbers from the screen, double-check them or use a stronger worker model.
 
-In OS3 itself, the model id you enter (e.g. `gpt-6-luna`) only matters when per-role models are switched
-off in the dashboard; then that one model is used for everything. Append an effort to it if you like,
-e.g. `gpt-6-sol-high`.
+In OS3 itself, the model id is only a name: `os3-router` means "whatever the router's settings say". A real
+id (e.g. `gpt-6-sol`, or with an effort `gpt-6-sol-high`) also works and decides the model when per-role models
+are switched off in the app; then that one model is used for everything. Existing connections with another id
+keep working.
+
+**Context window.** Enter `200000` under *advanced* in OS3, even for models that take a million tokens: OS3
+fills the room it is given, and a fuller prompt is slower and uses more of your limits. The router also reports
+that size itself in `/v1/models` (never more than `max_context`, 200,000 by default; `0` = each model's own
+size) for when the field is left empty: OS3 then reads the size "from endpoint", but rabbit doesn't document
+which field it looks for, so the router answers under the names the common local servers use.
 
 The logo is an original mark (a terminal prompt whose cursor branches into two routes); os3-router is not
 affiliated with or endorsed by OpenAI, Anthropic or rabbit.
 
 ## Claude Code
 
-Pick a Claude model for any role in Settings → Models. The router then runs the official `claude` CLI
-(`claude -p`), unmodified, the way it runs `codex exec`: Claude Code's own tools, MCP servers, hooks and
-settings are switched off for these calls, OS3's tools are passed as a schema, screenshots go in as images,
-and each task keeps one Claude Code session. The dashboard shows your Claude 5-hour and weekly limits next to
-Codex's.
+Pick a Claude model for any role under Models. The router then runs the official `claude` CLI
+(`claude -p`), unmodified, the way it runs `codex exec`: Claude Code's own tools, MCP servers, hooks, plugins,
+memory and settings are switched off for these calls (on Claude Code 2.1 also through its `--safe-mode`), OS3's
+tools are passed as a schema, screenshots go in as images, and each task keeps one Claude Code session. The
+dashboard shows your Claude 5-hour and weekly limits next to Codex's.
 
 Setup: install Claude Code on the same machine and sign in **in Claude Code itself** (`claude`, then
 `/login`). The router never asks for, reads or stores your login; it only starts the `claude` binary.
+
+**Which Claude account.** People with two Claude subscriptions usually keep each one in its own Claude Code
+folder (a profile, started with `CLAUDE_CONFIG_DIR=~/.claude-work claude`). The router's background service
+would otherwise use the default one. Under **Models → Claude account** the app lists the profiles it finds
+(the default `~/.claude` and folders named `~/.claude*`), shows who is signed in to each according to Claude
+Code (`claude auth status`), and lets you choose; any other folder can be entered by hand
+(`claude_config_dir` in the config). Sessions and limits then belong to that account.
 
 On the terms: Anthropic's [Claude Code legal page](https://code.claude.com/docs/en/legal-and-compliance)
 allows an end user to sign in to the unmodified Claude Code binary with their own subscription, including
@@ -256,10 +293,14 @@ The router does not load your `~/.claude/settings.json`; it uses the login you m
 
 | you see | cause and fix |
 |---|---|
-| OS3 *models and connections*: *"The request was rejected (HTTP 403)"* when saving or testing | rabbit's firewall blocks connections whose endpoint is `http://localhost…` or `http://127.0.0.1…`. Use `http://127.1:11435/v1` instead (the same address, written differently) |
+| OS3: *"The request was rejected (HTTP 403)"* when saving or testing | rabbit's firewall has at times refused endpoints written as `http://localhost…` or `http://127.0.0.1…`. Write the same address as `http://127.1:11435/v1` |
+| the setup page says *OS3 still points at the old device* | this computer was connected to OS3 again (agent reinstalled, or the rabbit OS3 app connected it anew) and got a new device id. In OS3 → settings → model & billing → providers, delete the local model and add it again |
+| OS3 keeps answering with another model, and the router sees no requests | in OS3 → settings → model & billing → **models**, both tiers (main and background) must have the local model under **key** |
+| Claude runs on the wrong account | choose the Claude Code profile under Models → Claude account (see [Claude Code](#claude-code)) |
+| a role runs at another effort than the app shows | update to **0.7+**: the app's effort is used unless *Let OS3 decide the effort* is on |
 | the installer stops with *"The install stopped during: …"* | run the same command again (safe: it continues where it can). Still stuck: share `~/.codex-os3/install.log` in the Discord or an issue |
 | Accounts shows *Signed out* | OpenAI ended that login (for example after a plan change): click **Sign in again** and enter the code. The router uses your other accounts meanwhile |
-| OS3: *"The device is offline or the local endpoint is unreachable"* when saving | the router must run on the **device you selected** in OS3, and the endpoint must be `http://localhost:11435/v1`. Check `os3-router doctor` on that machine. |
+| OS3: *"The device is offline or the local endpoint is unreachable"* when saving | the router must run on the **device you selected** in OS3 (it must say *online*), and the endpoint must be `http://localhost:11435/v1`, not the Ollama preset's 11434. Check `os3-router doctor` on that machine. |
 | OS3: *"This model did not make a tool call"* when saving | make sure the **API key** field holds the router's key and `os3-router doctor` is all ✓ (an outdated Codex CLI is the usual cause), then save again; the check is a live model call, so an occasional retry is normal |
 | OS3: *"Local LLM device can't be reached"* during tasks | the rabbit-agent's tunnel died; the watchdog restarts the agent automatically within ~2 min, or use *Restart rabbit-agent* in the dashboard / menu bar |
 | *"Codex / Claude usage limit reached — resets at …"* | your plan's 5-hour or weekly limit; the app shows both per subscription. Use lighter models/effort per role, set a fallback model, or move a role to the other subscription |

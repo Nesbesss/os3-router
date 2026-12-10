@@ -113,8 +113,8 @@ def done(k, thread, messages, ok, reply=None):
 
 def rollout_files(thread):
     """A session's transcript files: codex rollouts or Claude Code session logs."""
-    from . import accounts  # every Codex account keeps its own sessions
-    claude = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
+    from . import accounts, roles  # every Codex account keeps its own sessions; Claude Code: the chosen profile's
+    claude = roles.claude_home()
     return ([f for a in accounts.all_accounts() for f in
              glob.glob(os.path.join(accounts.home(a), "sessions", "**", f"rollout-*{thread}.jsonl"), recursive=True)]
             + glob.glob(os.path.join(claude, "projects", "*", f"{thread}.jsonl")))
@@ -123,8 +123,8 @@ def rollout_files(thread):
 def is_claude(thread):
     """True when this thread is a Claude Code session (not a Codex thread): a task that moved from one backend
     to the other (fallback, a changed model) must start fresh, not `resume` an id the other CLI doesn't know."""
-    claude = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
-    return bool(glob.glob(os.path.join(claude, "projects", "*", f"{thread}.jsonl")))
+    from . import roles
+    return bool(glob.glob(os.path.join(roles.claude_home(), "projects", "*", f"{thread}.jsonl")))
 
 
 def sweep():

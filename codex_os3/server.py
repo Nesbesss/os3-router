@@ -23,6 +23,43 @@ def loopback_host(host):
         return False
 
 
+def model_list(cfg):
+    """/v1/models: the neutral id first (the one the setup wizard gives), then every model on offer. Each entry
+    carries its context window under the names the common local servers use (OS3 reads the size "from endpoint"
+    when its own field is left blank; rabbit doesn't document which name it looks for)."""
+    from . import roles
+    ids = list(dict.fromkeys([roles.ROUTER_MODEL] + cfg["models"] + [m["slug"] for m in roles.available_models()]))
+    out = []
+    for m in ids:
+        e = {"id": m, "object": "model", "created": 0, "owned_by": "os3-router"}
+        try:
+            size = roles.context_window(cfg, m)
+        except Exception:  # a model list must never fail over a size
+            size = None
+        if size:
+            e.update(context_window=size, context_length=size, max_context_length=size, max_model_len=size)
+        out.append(e)
+    return out
+
+
+_node = [None]  # the OS3 device id the last request arrived under (kept in the store; this is its cache)
+
+
+def note_node():
+    """Remember which OS3 device id this computer had when OS3 last reached the router. The rabbit-agent gets a
+    new id when it is registered again (reinstalled, or the desktop app connected this computer anew), and a
+    Local model connection in OS3 keeps pointing at the old one: the setup page can then say so."""
+    try:
+        from . import os3
+        n = os3.node_id()
+        if n and n != _node[0]:
+            _node[0] = n
+            if store.kv_get("os3_node") != n:
+                store.kv_set("os3_node", n)
+    except Exception:  # never fail a request over bookkeeping
+        pass
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "os3-router/" + __version__
@@ -116,10 +153,11 @@ class Handler(BaseHTTPRequestHandler):
         cfg = config.load()
         path = self.path.split("?")[0].rstrip("/")
         if path in ("/v1/models", "/models"):
-            from . import roles
-            ids = list(dict.fromkeys(cfg["models"] + [m["slug"] for m in roles.available_models()]))
-            return self.send(200, {"object": "list", "data": [
-                {"id": m, "object": "model", "created": 0, "owned_by": "os3-router"} for m in ids]})
+            return self.send(200, {"object": "list", "data": model_list(cfg)})
+        m = re.fullmatch(r"(?:/v1)?/models/([A-Za-z0-9._:-]{1,80})", path)
+        if m:  # OpenAI's "retrieve model": clients look up the one id they were given
+            hit = next((x for x in model_list(cfg) if x["id"] == m.group(1)), None)
+            return self.send(200, hit) if hit else self.send(404, {"error": {"message": f"no model named {m.group(1)}"}})
         if path in ("/health", "/v1"):
             # Readiness must not wait up to 30 s for optional CLI status checks.
             # Keep the existing diagnostic health response for ordinary callers.
@@ -211,6 +249,7 @@ class Handler(BaseHTTPRequestHandler):
             store.kv_set("auth_fail", {"ts": time.time(), "key_end": got[-4:] if len(got) >= 8 else ("none" if not got else "?")})
             return self.send(401, {"error": {"message": "wrong api key: copy the key from the os3-router setup page "
                                              "into your OS3 connection (delete the old connection first)"}})
+        note_node()
         try:
             body, _ = self.body()
         except socket.timeout:

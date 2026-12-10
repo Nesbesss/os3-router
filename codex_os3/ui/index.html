@@ -30,6 +30,16 @@
 .wiz .lead { font-size: 15px; color: var(--ink-2); margin: 0 0 16px; line-height: 1.55; }
 .wiz .big img { display: block; max-width: 100%; max-height: 460px; border-radius: 10px; border: 1px solid var(--ring); cursor: zoom-in; margin: 0 auto; }
 .wiz .big { display: flex; gap: 12px; justify-content: center; margin: 6px 0 4px; }
+.os3m { background: #2c2c30; color: #ececee; border-radius: 14px; padding: 14px 18px 8px; max-width: 440px; margin: 12px auto 6px; font-size: 13.5px; text-align: left; }
+.os3m .os3h { font-size: 18px; margin-bottom: 8px; }
+.os3m .os3f { padding: 6px 10px; margin: 3px -10px; border-radius: 9px; opacity: .5; }
+.os3m .os3f.hi { opacity: 1; background: rgba(255,255,255,.09); box-shadow: 0 0 0 2px #ff6a1a; }
+.os3m .os3f > span { display: block; font-size: 12px; color: #b4b4b9; }
+.os3m .os3v { font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border-bottom: 1px solid #5a5a60; padding: 3px 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.os3m .os3p { font-size: 11.5px; color: #b4b4b9; margin-top: 5px; } .os3m .os3p i { font-style: normal; border: 1px solid #6a6a70; border-radius: 999px; padding: 1px 8px; margin-left: 4px; }
+.os3m .os3b { display: inline-block; font-weight: 500; border: 1px solid #8a8a90; border-radius: 999px; padding: 3px 13px; }
+.os3m .os3n { padding: 4px 10px; margin: 0 -10px; border-radius: 9px; opacity: .5; } .os3m .os3n.hi { opacity: 1; color: #ff6a1a; background: rgba(255,255,255,.09); }
+.os3m .os3c { font-size: 11px; color: #8e8e94; text-align: right; margin-top: 6px; }
 .wiz .big figure { margin: 0; flex: 1; min-width: 0; } .wiz .big figcaption { text-align: center; font-size: 12px; color: var(--ink-3); margin-top: 4px; }
 .wiz .nav { display: flex; align-items: center; gap: 10px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
 .wiz .nav .sp { flex: 1; } .wiz .nav a { color: var(--ink-3); font-size: 13px; cursor: pointer; }
@@ -209,8 +219,8 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin-
     <label class="f">What's wrong?<textarea id="hproblem" rows="4" placeholder="e.g. OS3 says “device not found” when I save the connection"></textarea></label>
     <label class="f">Where are you?<select id="hstep">
       <option value="setup: subscription (Codex / Claude Code)">Setup: Codex / Claude Code</option>
-      <option value="setup: OS3 node on this machine">Setup: OS3 node on this machine</option>
-      <option value="setup: adding the connection in OS3">Setup: adding the connection in OS3</option>
+      <option value="setup: this computer's connection to OS3 (rabbit-agent)">Setup: this computer's connection to OS3</option>
+      <option value="setup: adding the Local model in OS3 (settings, model & billing)">Setup: adding the Local model in OS3</option>
       <option value="using OS3: chat">Using OS3: chat</option>
       <option value="using OS3: tasks / workers / computer use">Using OS3: tasks, workers, computer use</option>
       <option value="other">Something else</option></select></label>
@@ -227,9 +237,10 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin-
   <div class="card" style="max-width:760px;margin-top:14px">
     <h2>Common problems</h2>
     <ul class="faq">
-      <li><b>OS3 says the device is offline or the endpoint is unreachable</b>: the device in OS3 must be the machine this router runs on, and the endpoint must end in <code>:<span class="port"></span>/v1</code> (the Ollama preset puts 11434 there).</li>
+      <li><b>OS3 says the device is offline or the endpoint is unreachable</b>: the device in OS3's Local model must be the machine this router runs on, and the endpoint must end in <code>:<span class="port"></span>/v1</code> (the Ollama preset puts 11434 there).</li>
+      <li><b>OS3 still answers with another model</b>: in OS3 → settings → model &amp; billing → models, both tiers (main and background) must use the local model.</li>
       <li><b>“This model did not make a tool call”</b> when saving: check that the API key is the router's, then save again (OS3's test is a live call; one retry is normal).</li>
-      <li><b>You changed or reinstalled something</b>: a connection can't be edited in OS3. Delete it and add it again (Setup → “Set up again”).</li>
+      <li><b>You changed or reinstalled something</b> (OS3, its agent, the router's key): a Local model can't be edited in OS3, and a reinstalled agent gets a new device id. Delete the local model there and add it again (Setup → “Set up again”).</li>
       <li><b>“Usage limit reached”</b>: your ChatGPT or Claude plan's limit; the Dashboard shows when it resets.</li>
     </ul>
   </div>
@@ -247,7 +258,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin-
 <section id="settings" hidden>
   <div class="card" style="max-width:760px">
     <h2>Models</h2>
-    <p class="muted">OS3 sends one model for everything; the router sees who is asking and uses these. <b>Small</b> = the chat you talk to · <b>Standard</b> = workers doing tasks (shell, files, computer use) · <b>Background</b> = memory and review (runs often: keep it light). <b>Effort</b>: OS3's own sliders decide it for Small and Standard; the effort here is used for Background and whenever OS3 sends none.</p>
+    <p class="muted">OS3 sends one model for everything; the router sees who is asking and uses these. <b>Chat</b> = the chat you talk to · <b>Workers</b> = workers doing tasks (shell, files, computer use) · <b>Background</b> = memory and review (runs often: keep it light). <b>Effort</b>: the effort set here is used. (OS3 sends one with every request, also on its “default” setting; switch on “Let OS3 decide the effort” below if you'd rather follow that.)</p>
     <label class="check"><input type="checkbox" id="routing"> Pick a model per role</label>
     <div id="rolegrid" class="rolegrid"></div>
     <div class="row"><button class="btn primary" id="saveroles">Save models</button><span class="muted" id="rolesmsg"></span></div>
@@ -278,7 +289,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 12px; margin-
 </div>
 <script>
 const $ = (s) => document.querySelector(s);
-const ROLE_LABEL = {chat: "Small", worker: "Standard", background: "Background"};
+const ROLE_LABEL = {chat: "Chat", worker: "Workers", background: "Background"};
 const ROLE_HINT = {chat: "main chat", worker: "workers", background: "memory & review"};
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fmtN = (n) => n == null ? "–" : n >= 1e9 ? (n/1e9).toFixed(1)+"B" : n >= 1e6 ? (n/1e6).toFixed(1)+"M" : n >= 1e3 ? (n/1e3).toFixed(1)+"K" : String(n);
@@ -364,7 +375,7 @@ async function dash(st) {
   const [c, ms] = await Promise.all([api("config"), MODELS.length ? MODELS : api("models")]);
   MODELS = ms;
   const nm = (slug) => (ms.find(m => m.slug === slug) || {name: slug}).name, R = c.roles || {};
-  $("#dmodels").innerHTML = c.role_routing !== false ? ["chat", "worker", "background"].map(r => `<div class="mrow"><span class="r">${ROLE_LABEL[r]}</span><b>${esc(nm((R[r] || {}).model || c.model))}</b><span class="e">${r === "background" ? "effort " + esc((R[r] || {}).effort || c.effort) : "effort from OS3's slider"} · ${ROLE_HINT[r]}</span></div>`).join("")
+  $("#dmodels").innerHTML = c.role_routing !== false ? ["chat", "worker", "background"].map(r => `<div class="mrow"><span class="r">${ROLE_LABEL[r]}</span><b>${esc(nm((R[r] || {}).model || c.model))}</b><span class="e">${r === "background" || !c.os3_effort ? "effort " + esc((R[r] || {}).effort || c.effort) : "effort from OS3"} · ${ROLE_HINT[r]}</span></div>`).join("")
     : `<div class="mrow"><span class="r">All roles</span><b>${esc(nm(c.model))}</b></div>`;
   const u = await api("usage?hours=" + $("#range").value);
   const T = u.total;
@@ -376,36 +387,47 @@ async function dash(st) {
 }
 
 const chip = (v) => `<button class="chip" data-copy="${esc(v)}"><code>${esc(v)}</code><span>Copy</span></button>`;
-const shot = (n, cap) => `<figure><img src="/guide/${n}.jpg" alt="${esc(cap || "")}" loading="lazy">${cap ? `<figcaption>${cap}</figcaption>` : ""}</figure>`;
+// Drawings of OS3's own screens (settings → model & billing), not screenshots: OS3 changes its look often, and these
+// always show this router's real values.
+const os3panel = (title, rows) => `<div class="os3m" role="img" aria-label="How this looks in OS3"><div class="os3h">${title}</div>${rows.join("")}<div class="os3c">how it looks in OS3</div></div>`;
+const os3row = (label, value, hi, extra) => `<div class="os3f${hi ? " hi" : ""}"><span>${label}</span><div class="os3v">${value}</div>${extra || ""}</div>`;
+const os3btn = (label, hi) => `<div class="os3f${hi ? " hi" : ""}"><b class="os3b">${label}</b></div>`;
+const os3form = (o, hi) => os3panel("add provider", [
+  os3row("provider", "Local model", hi === "provider"),
+  os3row("device", esc(o.host) + " · online", hi === "device"),
+  os3row("endpoint", esc(o.endpoint), hi === "endpoint", `<div class="os3p">presets:<i>Ollama</i><i>LM Studio</i><i>vLLM</i><i>llama.cpp</i></div>`),
+  os3row("model id", esc(o.os3_model), hi === "model"),
+  os3row("api key (optional)", "••••••••••••••••", hi === "key"),
+  os3btn("save connection", hi === "save")]);
 let HASOLD = null, WZ = null, OB = null;
 function screens(o) {
-  const endpoint = `http://127.1:${o.port}/v1`;  // not localhost: rabbit's firewall blocks saving that (HTTP 403)
   const machine = o.steps.filter(x => x.id === "engine" || x.id === "node");
+  const local = `<div class="os3f hi"><span>local model</span><div class="os3v">${esc(o.host)} · ${esc(o.endpoint)}</div><b class="os3b" style="margin-top:6px">delete</b></div>`;
   const S = [
-    {id: "welcome", title: "Connect OS3 to your router", body: `<div class="hero">👋</div><p class="lead">This takes about two minutes. You'll add one connection in OS3 (the app or website), and this page checks each step for you.</p><p class="lead">Keep OS3 open next to this page.</p>`, next: "Start"},
-    {id: "machine", title: "Check this machine", body: `<p class="lead">The router needs your AI subscription and the OS3 node on this computer.</p><ol class="obsteps">${machine.map(x => `<li data-s="${x.state}"><span class="ic">${x.state === "ok" ? "✓" : "!"}</span><div><b>${esc(x.title)}</b><div class="d">${esc(x.detail)}</div></div>${x.action ? `<button class="btn primary" data-fix="${x.action}">Fix</button>` : "<span></span>"}</li>`).join("")}</ol>`,
+    {id: "welcome", title: "Connect OS3 to your router", body: `<div class="hero">👋</div><p class="lead">This takes about two minutes. You add the router to OS3 (the rabbit OS3 app or the website) as a <b>Local model</b>, and this page checks each step for you.</p><p class="lead">Keep OS3 open next to this page.</p>`, next: "Start"},
+    {id: "machine", title: "Check this machine", body: `<p class="lead">The router needs your AI subscription, and this computer has to be connected to OS3.</p><ol class="obsteps">${machine.map(x => `<li data-s="${x.state}"><span class="ic">${x.state === "ok" ? "✓" : "!"}</span><div><b>${esc(x.title)}</b><div class="d">${esc(x.detail)}</div></div>${x.action ? `<button class="btn primary" data-fix="${x.action}">Fix</button>` : "<span></span>"}</li>`).join("")}</ol>`,
      ok: machine.every(x => x.state === "ok"), wait: "Fix the red items first (or click Get help).", test: true},
-    {id: "old", title: "Do you already have a connection?", body: `<p class="lead">Check OS3 → Settings → <b>api keys</b>. Is there already a <b>Local model</b> connection?</p><div class="choice"><button class="btn" data-old="0"><b>No, this is new</b><small>Nothing set up yet</small></button><button class="btn" data-old="1"><b>Yes, I have one</b><small>From an earlier try or another router</small></button></div>`, choose: true},
+    {id: "old", title: "Is the router already in OS3?", body: `<p class="lead">In OS3, open <b>settings</b> → <b>model &amp; billing</b> and look under <b>providers</b>. Is there already a <b>local model</b>?</p><div class="choice"><button class="btn" data-old="0"><b>No, this is new</b><small>Nothing set up yet</small></button><button class="btn" data-old="1"><b>Yes, there is one</b><small>From an earlier setup or another router</small></button></div>`, choose: true},
   ];
-  if (HASOLD) S.push({id: "delete", title: "Delete the old connection", body: `<p class="lead">In OS3: Settings → <b>api keys</b> → open your <b>Local model</b> connection → scroll down → <b>delete connection</b>. A connection can't be edited, only replaced.</p>${big([["0-delete"]])}`});
+  if (HASOLD) S.push({id: "delete", title: "Delete the old one", body: `<p class="lead">In OS3: <b>settings</b> → <b>model &amp; billing</b> → <b>providers</b>. Press <b>delete</b> next to <b>local model</b>, then <b>delete</b> once more to confirm. A Local model can't be edited, only replaced.</p>${os3panel("providers", [local])}`});
   S.push(
-    {id: "s1", title: "Open API keys", body: `<p class="lead">In OS3, open <b>Settings</b> and click <b>api keys</b>. Then add a new connection.</p>${big([["1-api-keys"]])}`},
-    {id: "s2", title: "Choose “Local model”", body: `<p class="lead">Under <b>provider</b>, choose <b>Local model</b>. It's near the bottom of the list.</p>${big([["2-provider"]])}`},
-    {id: "s3", title: "Choose this machine", body: `<p class="lead">Under <b>device</b>, choose <b>${esc(o.host)}</b>: the computer this router runs on. Not another device.</p>${big([["3-device"]])}`},
-    {id: "s4", title: "Endpoint", body: `<p class="lead">OS3 fills in port <b>11434</b> (that's for Ollama). Delete it and paste:</p><p>${chip(endpoint)}</p><p class="muted">Replace the whole address, <b>localhost</b> included: 127.1 is the same address as localhost, but rabbit blocks saving one that says localhost (“HTTP 403”).</p>${o.port != 11435 ? `<div class="alert bad">Your router uses port <b>${o.port}</b>, not the 11435 in the screenshot. Paste the address above.</div>` : ""}${big([["4-endpoint-wrong", "✗ what OS3 fills in (11434)"], ["4-endpoint", "✓ the router (11435)"]])}`},
-    {id: "s5", title: "Model id", body: `<p class="lead">Type:</p><p>${chip(o.model)}</p><p class="lead">It's only a label. The router picks the real model for each role (you can change them later in Settings → Models).</p>${big([["5-model"]])}`},
-    {id: "s6", title: "API key", body: `<p class="lead">Paste the router's key:</p><p>${chip(o.key)}</p>${big([["6-key"]])}`},
-    {id: "s7", title: "Save", body: `<p class="lead">Press <b>save connection</b>. OS3 now tests the connection; it can take up to a minute. It should then show <b>registered · Local model</b> and <b>last used · ok</b>.</p>${big([["7-saved"]])}`, next: "I saved it"},
+    {id: "s1", title: "Open model & billing", body: `<p class="lead">In OS3, open <b>settings</b> and choose <b>model &amp; billing</b>. Then press <b>add provider</b>.</p><p class="muted">No such button? Then OS3 already shows the form, with <b>provider</b> at the top. (This page was called “api keys” in older versions of OS3.)</p>${os3panel("settings", [...["activity", "files", "r1", "devices", "apps"].map(n => `<div class="os3n">${n}</div>`), `<div class="os3n hi">model &amp; billing</div>`, `<div class="os3n">account</div>`])}`},
+    {id: "s2", title: "Choose “Local model”", body: `<p class="lead">Under <b>provider</b>, choose <b>Local model</b>. It's near the bottom of the list.</p>${os3form(o, "provider")}`},
+    {id: "s3", title: "Choose this machine", body: `<p class="lead">Under <b>device</b>, choose this computer (<b>${esc(o.host)}</b>, unless you renamed it in OS3): the one this router runs on, not another device. It has to say <b>online</b>.</p><p class="muted">Not in the list? Then it isn't connected to your OS3 account: sign in to the rabbit OS3 app on this computer, or look in OS3 under settings → devices → rabbit agents.</p>${os3form(o, "device")}`},
+    {id: "s4", title: "Endpoint", body: `<p class="lead">OS3 fills in the address of Ollama (port <b>11434</b>). Delete it and paste:</p><p>${chip(o.endpoint)}</p><p class="muted">Only if OS3 answers “HTTP 403” when you save: write the same address as ${chip(o.endpoint_alt)}</p>${o.port != 11435 ? `<div class="alert bad">Your router uses port <b>${o.port}</b>, not the usual 11435. Paste the address above.</div>` : ""}${os3form(o, "endpoint")}`},
+    {id: "s5", title: "Model id", body: `<p class="lead">Type:</p><p>${chip(o.os3_model)}</p><p class="lead">It's only a name for the router. The real model for each role is the one you pick in Settings → Models here.</p>${os3form(o, "model")}`},
+    {id: "s6", title: "API key", body: `<p class="lead">OS3 calls the key optional, but the router needs it. Paste:</p><p>${chip(o.key)}</p>${os3form(o, "key")}`},
+    {id: "s7", title: "Save", body: `<p class="lead">Press <b>save connection</b>. OS3 tests the router first, which can take up to a minute; after that <b>local model</b> is listed under <b>providers</b>.</p><p class="muted">Optional, under <b>advanced</b>: set <b>context window (tokens)</b> to 200000 and leave <b>max output tokens</b> empty.</p>${os3form(o, "save")}`, next: "I saved it"},
+    {id: "s8", title: "Use it for both tiers", body: `<p class="lead">Still on <b>model &amp; billing</b>, look at <b>models</b>. Both tiers, <b>main</b> and <b>background</b>, need <b>local model</b> under <b>key</b>. OS3 only fills in a tier that was still empty, so if you used another provider before, switch both yourself.</p>${os3panel("models", [os3row("main · key", "local model", true), os3row("background · key", "local model", true)])}`, next: "Both use it"},
     {id: "wait", title: "", body: "", live: true},
   );
   return S;
 }
-const big = (imgs) => `<div class="big">${imgs.map(([n, c]) => `<figure><img src="/guide/${n}.jpg" alt="${esc(c || "")}">${c ? `<figcaption>${c}</figcaption>` : ""}</figure>`).join("")}</div>`;
 function waitScreen(o) {
   const c = o.steps.find(x => x.id === "connection");
-  if (c.state === "ok") return {title: "You're connected! 🎉", body: `<p class="lead">${esc(c.detail)}. Say “hi” to OS3 to try it.</p><p class="lead">Next: pick which models to use for the chat and for tasks in <b>Settings → Models</b>. OS3's effort sliders work too.</p>`, done: true};
-  if (c.state === "error") return {title: "Almost: OS3 uses a different key", body: `<div class="alert bad">${esc(c.detail)}</div><p class="lead">Delete the connection in OS3 and add it again with the new key.</p><button class="btn primary" data-goto="delete">Show me how</button>`};
-  return {title: "Waiting for OS3…", body: `<p class="lead">As soon as OS3 contacts the router, this page continues by itself.</p><p class="muted">Nothing after a minute? Check the device (step “Choose this machine”) and the endpoint port, or click Get help.</p>`};
+  if (c.state === "ok") return {title: "You're connected! 🎉", body: `<p class="lead">${esc(c.detail)}. Say “hi” to OS3 to try it.</p><p class="lead">Next: pick which models to use for the chat and for tasks in <b>Settings → Models</b>.</p>`, done: true};
+  if (c.state === "error") return {title: o.problem === "new_device" ? "OS3 still points at the old device" : "Almost: OS3 uses a different key", body: `<div class="alert bad">${esc(c.detail)}</div><p class="lead">Delete the local model in OS3 and add it again.</p><button class="btn primary" data-goto="delete">Show me how</button>`};
+  return {title: "Waiting for OS3…", body: `<p class="lead">As soon as OS3 contacts the router, this page continues by itself.</p><p class="muted">Nothing after a minute? Send OS3 a message (“hi”), check the device (step “Choose this machine”), the endpoint's port, and that both tiers under <b>models</b> use the local model. Or click Get help.</p>`};
 }
 let TEST = null;
 const testBox = () => `<div style="margin-top:14px"><div class="row" style="margin:0"><button class="btn" id="runtest" ${TEST === "run" ? "disabled" : ""}>${TEST === "run" ? "Testing… (up to a minute)" : "Test my setup"}</button><span class="muted">Sends OS3's own connection test and a worker tool call through the router (uses a few thousand tokens).</span></div>`
@@ -420,7 +442,7 @@ document.addEventListener("click", async (e) => {
 async function setup(st) {
   const o = OB = await api("onboarding");
   document.querySelectorAll(".port").forEach(e => e.textContent = o.port);
-  if (o.problem === "wrong_key") HASOLD = true;
+  if (o.problem === "wrong_key" || o.problem === "new_device") HASOLD = true;
   const S = screens(o);
   if (WZ === null) WZ = o.done ? "summary" : 0;
   let body, title, nav = "";
@@ -542,6 +564,8 @@ async function activity(st) {
 }
 
 const FIELDS = [
+  ["os3_effort", "Let OS3 decide the effort for chat and workers", "bool", null, "Off (recommended): the effort set under Models is used. OS3 sends an effort with every request, also on its “default” setting.", "Models"],
+  ["claude_config_dir", "Claude Code profile folder (optional)", "text", null, "Which Claude Code account the Claude models run on, e.g. ~/.claude-work. Empty = Claude Code's default."],
   ["auto_update", "Automatic updates", "bool", null, "Checks GitHub every 30 min; a new release is installed only if its tests pass on this machine, without interrupting OS3.", "Updates"],
   ["watchdog", "Watchdog", "bool", null, "Detects a dead rabbit-agent tunnel, limits and stuck tasks.", "Watchdog"],
   ["restart_agent", "Let the watchdog restart a stuck rabbit-agent", "bool"],
@@ -635,7 +659,7 @@ $("#upinstall").onclick = async () => {
   catch (e) { UPDATE_BUSY = false; $("#upmsg").textContent = updateError(e); $("#upinstall").disabled = false; }
 };
 $("#rotate").onclick = async () => { if (!confirm("Rotate the API key? OS3 stops working until you re-register the connection with the new key.")) return; await post("key/rotate"); toast("New key created"); refresh(); };
-const restartAgent = async () => { if (!confirm("Restart the rabbit-agent (OS3 node) on this machine?")) return; toast("Restarting rabbit-agent…"); try { const r = await post("agent/restart"); toast(r.message); } finally { refresh(); } };
+const restartAgent = async () => { if (!confirm("Restart the rabbit-agent (this computer's link to OS3)?")) return; toast("Restarting rabbit-agent…"); try { const r = await post("agent/restart"); toast(r.message); } finally { refresh(); } };
 // The dashboard refreshes every 10 seconds. Register these delegated handlers once,
 // or one click opens a growing stack of confirmation dialogs.
 document.addEventListener("click", (e) => {
