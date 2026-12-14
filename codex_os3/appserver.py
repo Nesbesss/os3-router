@@ -188,7 +188,7 @@ def _run(cfg, prompt, model, schema=None, alive=lambda: True, images=(), resume=
         f.write(data)
         f.close()
         tmp.append(f.name)
-    release = take(cfg, role, alive)
+    release = take(cfg, role, alive, process=False)  # a thread in the one long-running codex
     srv = None
     try:
         srv = server(cfg, account, image_gen)

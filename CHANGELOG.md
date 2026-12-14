@@ -19,6 +19,11 @@ Brought up to date with OS3 and Claude Code as they are in December 2026.
 - **Tested with Claude Code 2.1.** Uses its `--safe-mode` when the installed version has it (no CLAUDE.md, plugins, memory or custom agents in the router's calls), reads the end of a turn as JSON instead of matching one spelling of it, and no longer hands a surrounding Claude Code session's environment to the `claude` it starts.
 - The setup page and Models show which account Claude Code is signed in with. The address is not part of problem reports.
 
+**Many chats at once**
+- **Up to 100 chats, workers and background jobs are answered at the same time.** The router ran three model calls at once and made every other one wait, so with several OS3 chats open, or a team of workers, answers queued behind each other. The number is now a setting, **Settings → Chats at once** (`max_codex`), from 1 to 100; new installs start at 8. A change counts from the next request on, also for the ones already waiting, without a restart.
+- **Free memory decides how many really start.** With Claude every call is a Claude Code process of about 250 MB. Beyond the first three, a new one starts only while `min_free_mb` (600 MB) stays free, counting the processes that have just started and haven't grown yet; the others wait for one to finish (shown under Activity). A hundred chats arriving together no longer push the computer into swapping or get other programs killed. `0` switches this off. (Linux and macOS; Windows only counts.)
+- The service raises its open-file limit itself (launchd gives 256, a hundred calls need about 800) and accepts 256 connections arriving in the same moment instead of 5.
+
 **Also in this release** (fixed since 0.6.7, not released before)
 - The shared Codex no longer runs out of files on macOS ("Too many open files"), and a request that hits it is retried on a fresh Codex.
 - OS3's effort "none" can no longer end up in a Claude model's name.

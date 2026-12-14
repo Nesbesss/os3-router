@@ -865,8 +865,8 @@ class CapacityTest(unittest.TestCase):
     def test_background_never_takes_the_last_place(self):
         import threading
         from codex_os3 import codex_runner as C
-        with mock.patch.object(C, "_slots", None), mock.patch.object(C, "_bg", None), mock.patch.object(C, "_bg_n", None):
-            cfg = {"max_codex": 3}
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}):
+            cfg = {"max_codex": 3, "min_free_mb": 0}
             alive = lambda: True
             bg = [C.take(cfg, "background", alive), C.take(cfg, "background", alive)]   # two of three places
             got = []
@@ -887,6 +887,114 @@ class CapacityTest(unittest.TestCase):
             again = [C.take(cfg, "worker", alive) for _ in range(3)]   # all three are free again: nothing leaked
             for r in again:
                 r()
+
+    def test_a_hundred_calls_run_at_once_and_the_next_one_waits(self):
+        import threading
+        from codex_os3 import codex_runner as C
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}):
+            cfg, alive = {"max_codex": 100, "min_free_mb": 0}, lambda: True   # (the number alone: not this machine's memory)
+            held = [C.take(cfg, "chat", alive) for _ in range(100)]   # none of these waits
+            self.assertEqual(C._running["all"], 100)
+            got = []
+            t = threading.Thread(target=lambda: got.append(C.take(cfg, "chat", alive)))
+            t.start()
+            t.join(0.3)
+            self.assertFalse(got)                         # the 101st waits for a place
+            held.pop()()
+            t.join(3)
+            self.assertEqual(len(got), 1)                 # and gets the one that came free, at once
+            for r in held + got:
+                r()
+                r()                                       # giving a place back twice frees it once
+            self.assertEqual(C._running["all"], 0)
+
+    def test_a_raised_setting_lets_waiting_calls_through(self):
+        import threading
+        from codex_os3 import codex_runner as C
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}):
+            alive = lambda: True
+            first = C.take({"max_codex": 1, "min_free_mb": 0}, "chat", alive)
+            got = []
+            t = threading.Thread(target=lambda: got.append(C.take({"max_codex": 1, "min_free_mb": 0}, "chat", alive)))
+            t.start()
+            t.join(0.3)
+            self.assertFalse(got)                         # one place, taken
+            third = C.take({"max_codex": 3, "min_free_mb": 0}, "chat", alive)   # the setting was raised: the next request brings it
+            t.join(3)
+            self.assertEqual(len(got), 1)                 # the waiting one runs too, without a restart
+            for r in [first, third] + got:
+                r()
+
+    def test_little_free_memory_holds_back_the_fourth_process_not_the_first_three(self):
+        import threading
+        from codex_os3 import codex_runner as C, platform_util
+        cfg, alive = {"max_codex": 100, "min_free_mb": 600}, lambda: True
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}), mock.patch.object(C, "_starts", []), \
+                mock.patch.object(C.store, "event") as event, mock.patch.object(platform_util, "available_mb", return_value=700):
+            held = [C.take(cfg, "chat", alive) for _ in range(3)]      # these always run
+            with self.assertRaises(C.ClientGone):                       # 700 MB free: a fourth would leave less than 600
+                C.take(cfg, "chat", lambda: False)
+            self.assertEqual(event.call_args.args[0], "memory_wait")
+            inside = C.take(cfg, "chat", alive, process=False)          # a call inside the long-running Codex starts nothing
+            C.take(dict(cfg, min_free_mb=0), "chat", alive)()           # switched off
+            got = []
+            t = threading.Thread(target=lambda: got.append(C.take(cfg, "chat", alive)))
+            t.start()
+            t.join(0.3)
+            self.assertFalse(got)                                       # waits …
+            held.pop()()
+            inside()
+            t.join(4)
+            self.assertEqual(len(got), 1)                               # … until one of the first three is done
+
+    def test_processes_that_just_started_count_before_they_have_grown(self):
+        from codex_os3 import codex_runner as C, platform_util
+        cfg, alive = {"max_codex": 100, "min_free_mb": 600}, lambda: True
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}), mock.patch.object(C, "_starts", []), \
+                mock.patch.object(C.store, "event"), mock.patch.object(platform_util, "available_mb", return_value=4000):
+            n = 0
+            try:
+                for _ in range(100):                                    # a hundred chats in the same moment, 4 GB free
+                    C.take(cfg, "chat", lambda: False)
+                    n += 1
+            except C.ClientGone:
+                pass
+            self.assertEqual(n, 13)                                     # 13 x 250 MB fit above the 600 MB that stay free
+            with mock.patch.object(platform_util, "available_mb", return_value=None):
+                C.take(cfg, "chat", lambda: False)                      # no reading (Windows): only the number counts
+
+    def test_saving_the_number_from_the_app(self):
+        from codex_os3 import config, ui_api
+        with mock.patch.object(ui_api.config, "save", return_value=dict(config.DEFAULTS)) as save, mock.patch.object(ui_api.store, "event"):
+            for bad in (0, 101, -1, "many", None, True):
+                self.assertEqual(ui_api.handle("POST", "config", {"max_codex": bad}, {}, dict(config.DEFAULTS))[0], 400, bad)
+            save.assert_not_called()
+            self.assertEqual(ui_api.handle("POST", "config", {"max_codex": "100", "min_free_mb": "0"}, {}, dict(config.DEFAULTS))[0], 200)
+            self.assertEqual(save.call_args[0][0], {"max_codex": 100, "min_free_mb": 0})
+
+    def test_free_memory_is_read_on_linux_and_macos(self):
+        from codex_os3 import platform_util as PU
+        with mock.patch.object(PU, "_mem", [0.0, None]), mock.patch.object(PU.sys, "platform", "linux"), \
+                mock.patch("builtins.open", mock.mock_open(read_data="MemTotal: 32000000 kB\nMemAvailable:    4384984 kB\n")):
+            self.assertEqual(PU.available_mb(), 4282)
+        vm = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 13398.\nPages active: 201838.\n" \
+             "Pages inactive: 198498.\nPages speculative: 3360.\nPages purgeable: 100.\n"
+        with mock.patch.object(PU, "_mem", [0.0, None]), mock.patch.object(PU.sys, "platform", "darwin"), \
+                mock.patch.object(PU.subprocess, "run", return_value=mock.Mock(stdout=vm)) as run:
+            self.assertEqual(PU.available_mb(), (13398 + 198498 + 3360 + 100) * 16384 // (1024 * 1024))
+            PU.available_mb()
+            self.assertEqual(run.call_count, 1)                         # asked again within the second: the same reading
+        with mock.patch.object(PU, "_mem", [0.0, None]), mock.patch.object(PU.sys, "platform", "win32"):
+            self.assertIsNone(PU.available_mb())
+
+    def test_the_setting_stays_between_one_and_a_hundred(self):
+        from codex_os3 import codex_runner as C, config
+        self.assertEqual(C.parallel({"max_codex": 0}), config.DEFAULTS["max_codex"])
+        self.assertEqual(C.parallel({}), config.DEFAULTS["max_codex"])
+        self.assertEqual(C.parallel({"max_codex": "x"}), config.DEFAULTS["max_codex"])
+        self.assertEqual(C.parallel({"max_codex": -4}), 1)
+        self.assertEqual(C.parallel({"max_codex": 5000}), 100)
+        self.assertEqual(C.parallel({"max_codex": "40"}), 40)
 
 
 class AppServerStartTest(unittest.TestCase):

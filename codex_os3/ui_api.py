@@ -9,7 +9,7 @@ J = "application/json"
 EDITABLE = {"model", "effort", "bind", "port", "captures", "retention_days", "jev_key",
             "webhook", "watchdog", "restart_agent", "auto_update", "no_sleep", "fallback", "share_reports",
             "claude_bin", "claude_config_dir", "os3_effort", "engine", "stream_chat", "compact_tokens", "codex_images",
-            "max_codex", "max_images", "max_context", "role_routing", "roles"}
+            "max_codex", "min_free_mb", "max_images", "max_context", "role_routing", "roles"}
 
 
 def clean_roles(value):
@@ -421,6 +421,20 @@ def handle(method, path, data, q, cfg):
             if d == default and not os.environ.get("CLAUDE_CONFIG_DIR"):
                 d = ""  # Claude Code's own default: nothing to set (kept only to undo a CLAUDE_CONFIG_DIR of the service)
             upd["claude_config_dir"] = d
+        if "max_codex" in upd:  # how many model calls run at once
+            from .codex_runner import MAX_PARALLEL
+            try:
+                n = int(upd["max_codex"])
+            except (TypeError, ValueError):
+                n = 0
+            if isinstance(upd["max_codex"], bool) or not 1 <= n <= MAX_PARALLEL:
+                return 400, {"error": f"max_codex must be a number from 1 to {MAX_PARALLEL}"}, J
+            upd["max_codex"] = n
+        if "min_free_mb" in upd:
+            try:
+                upd["min_free_mb"] = max(0, int(upd["min_free_mb"] or 0))
+            except (TypeError, ValueError):
+                return 400, {"error": "min_free_mb must be a number of megabytes (0 = don't look at the memory)"}, J
         if "max_context" in upd:
             try:
                 upd["max_context"] = max(0, int(upd["max_context"] or 0))

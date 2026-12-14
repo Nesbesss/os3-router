@@ -12,8 +12,12 @@ DISABLED = ("computer_use", "browser_use", "browser_use_external", "in_app_brows
             "multi_agent", "image_generation", "goals", "memories", "plugins", "apps", "hooks",
             "shell_tool", "unified_exec", "sleep_tool", "tool_suggest")
 
-_slots = None
-_slots_lock = threading.Lock()
+MAX_PARALLEL = 100  # the most model calls the setting allows at once
+UNGUARDED = 3       # this many always run, whatever the memory says (the number that ran at once before 0.7.0)
+PROCESS_MB = 250    # what one Claude Code process takes once it runs (measured: 240 MB with 2.1)
+_places = threading.Condition()
+_running = {"all": 0, "background": 0}
+_starts = []        # when the newest model processes started: they haven't taken their memory yet
 
 
 class ClientGone(Exception):
@@ -37,40 +41,79 @@ class SignedOut(UsageLimit):
     """OpenAI signed this Codex login out (plan change, password reset): it needs a new sign-in."""
 
 
-def slots(n):
-    global _slots
-    with _slots_lock:
-        if _slots is None:
-            _slots = threading.BoundedSemaphore(n)
-    return _slots
+def parallel(cfg):
+    """How many model calls may run at once: the `max_codex` setting, kept between 1 and MAX_PARALLEL."""
+    try:
+        n = int((cfg or {}).get("max_codex") or 0)
+    except (TypeError, ValueError):
+        n = 0
+    return min(MAX_PARALLEL, max(1, n or config.DEFAULTS["max_codex"]))
 
 
-_bg, _bg_n = None, None
+def memory_ok(cfg, now=None):
+    """Is there room for one more model process? The first few always run. After that the free memory, less what
+    the processes started in the last seconds are still going to take, has to stay above `min_free_mb`:
+    a hundred chats arriving together would otherwise all start before the first one has grown."""
+    floor = (cfg or {}).get("min_free_mb", config.DEFAULTS["min_free_mb"]) or 0
+    if _running["all"] < UNGUARDED or floor <= 0:
+        return True
+    mb = platform_util.available_mb()
+    if mb is None:
+        return True
+    now = now or time.time()
+    _starts[:] = [t for t in _starts if now - t < 15]
+    return mb - PROCESS_MB * len(_starts) - PROCESS_MB >= floor
 
 
-def take(cfg, role, alive):
+def take(cfg, role, alive, process=True):
     """A place to run a model call -> the function that gives it back. Background calls (OS3's memory and review
     work, often long) may hold all but one place, so a chat message or a worker step never waits behind them:
-    on a real router chat took 16 s instead of 10 s while three other calls were already running."""
-    global _bg, _bg_n
-    n = cfg["max_codex"]
-    shared = slots(n)  # (takes the same lock: not inside it)
-    with _slots_lock:
-        if role == "background" and (_bg is None or _bg_n != n):
-            _bg, _bg_n = threading.BoundedSemaphore(max(1, n - 1)), n
-        sems = ([_bg] if role == "background" else []) + [shared]
-    got = []
-    try:
-        for s in sems:
-            while not s.acquire(timeout=2):
-                if not alive():
-                    raise ClientGone()
-            got.append(s)
-    except BaseException:
-        for s in reversed(got):
-            s.release()
-        raise
-    return lambda: [s.release() for s in reversed(got)]
+    on a real router chat took 16 s instead of 10 s while three other calls were already running.
+    The newest request's setting counts for everyone, also for the calls already waiting: a raised number lets
+    them through without a restart. `process`: the call starts a program of its own (Claude Code, `codex exec`),
+    which also needs memory; a call inside the one long-running Codex doesn't."""
+    bg = role == "background"
+
+    def free():
+        n = _running["limit"]
+        if _running["all"] >= n or bg and _running["background"] >= max(1, n - 1):
+            return False
+        if process and not memory_ok(cfg):
+            if time.time() - _running.get("told", 0) > 60:  # (a line a minute, not one per waiting chat)
+                _running["told"] = time.time()
+                short.append(_running["all"])
+            return False
+        return True
+    short = []
+    with _places:
+        if _running.get("limit") != parallel(cfg):
+            _running["limit"] = parallel(cfg)
+            _places.notify_all()
+    while True:
+        with _places:
+            if not free():
+                _places.wait(2)
+            if free():
+                _running["all"] += 1
+                _running["background"] += bg
+                if process:
+                    _starts.append(time.time())
+                break
+        if short:  # (outside the lock, like the check below: it writes to the database)
+            store.event("memory_wait", f"{short.pop()} model calls are running and this computer has little free memory: "
+                        "the next ones wait for one to finish", level="warn")
+        if not alive():  # (a streamed request's check writes to its socket)
+            raise ClientGone()
+    given = []
+
+    def release():
+        with _places:
+            if not given:  # giving back twice must not open a place that isn't there
+                given.append(1)
+                _running["all"] -= 1
+                _running["background"] -= bg
+                _places.notify_all()
+    return release
 
 
 def split_model(model, default_effort):

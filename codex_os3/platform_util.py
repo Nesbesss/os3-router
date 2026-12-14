@@ -1,6 +1,6 @@
 """Process helpers that behave the same on macOS, Linux and Windows.
 (Careful: on Windows os.kill(pid, 0) terminates the process instead of probing it.)"""
-import glob, os, shutil, signal, subprocess, sys
+import glob, os, re, shutil, signal, subprocess, sys, time
 
 WINDOWS = sys.platform == "win32"
 
@@ -107,6 +107,34 @@ def raise_fd_limit(want=10240):
             return
         except (ValueError, OSError):  # e.g. macOS refuses more than its per-process maximum
             continue
+
+
+_mem = [0.0, None]
+
+
+def available_mb():
+    """Memory that can still be handed out without swapping, in MB; None where it can't be told (Windows, or a
+    failed reading). Read at most once a second: it is asked before every model process starts."""
+    now = time.time()
+    if now - _mem[0] < 1:
+        return _mem[1]
+    mb = None
+    try:
+        if sys.platform.startswith("linux"):
+            with open("/proc/meminfo") as f:
+                for line in f:
+                    if line.startswith("MemAvailable:"):
+                        mb = int(line.split()[1]) // 1024
+                        break
+        elif sys.platform == "darwin":
+            out = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, timeout=5).stdout
+            size = int(re.search(r"page size of (\d+) bytes", out).group(1))
+            pages = sum(int(n) for n in re.findall(r"Pages (?:free|inactive|speculative|purgeable):\s+(\d+)", out))
+            mb = pages * size // (1024 * 1024)
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        mb = None
+    _mem[:] = [now, mb]
+    return mb
 
 
 def kill_tree(p):

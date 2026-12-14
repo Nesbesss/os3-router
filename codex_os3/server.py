@@ -2,7 +2,7 @@
 import hmac, json, os, re, select, signal, socket, threading, time, urllib.parse, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import __version__, config, engine, store, ui_api
+from . import __version__, config, engine, platform_util, store, ui_api
 from .platform_util import pid_alive
 
 UI_DIR = os.path.join(os.path.dirname(__file__), "ui")
@@ -349,6 +349,7 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 256  # (the default of 5 turns connections away when many chats start in the same moment)
 
     def __init__(self, addr):
         self.active = 0
@@ -364,6 +365,9 @@ class Server(ThreadingHTTPServer):
 def serve_worker():
     """Run one worker until SIGTERM, then stop accepting and drain in-flight requests."""
     cfg = config.ensure_key()
+    # a request holds a socket, three pipes to its model process and a database connection: 100 at once need far
+    # more than the 256 open files launchd gives a service
+    platform_util.raise_fd_limit()
     srv = Server((cfg["bind"], cfg["port"]))
     stopping = threading.Event()
 

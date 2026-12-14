@@ -565,6 +565,7 @@ async function activity(st) {
 
 const FIELDS = [
   ["os3_effort", "Let OS3 decide the effort for chat and workers", "bool", null, "Off (recommended): the effort set under Models is used. OS3 sends an effort with every request, also on its “default” setting.", "Models"],
+  ["max_codex", "Chats at once (1–100)", "number", null, "How many chats, workers and background jobs are answered at the same time. Each one running uses about 250 MB of memory: when this computer is short of it, the next ones wait their turn."],
   ["claude_config_dir", "Claude Code profile folder (optional)", "text", null, "Which Claude Code account the Claude models run on, e.g. ~/.claude-work. Empty = Claude Code's default."],
   ["auto_update", "Automatic updates", "bool", null, "Checks GitHub every 30 min; a new release is installed only if its tests pass on this machine, without interrupting OS3.", "Updates"],
   ["watchdog", "Watchdog", "bool", null, "Detects a dead rabbit-agent tunnel, limits and stuck tasks.", "Watchdog"],

@@ -720,6 +720,7 @@ VIEWS.settings = {static: true, async draw() {
       ${CFG.sleep_supported ? sw("no_sleep", "Prevent idle sleep while OS3 runs", "Keeps this computer awake while the router is running. The screen may turn off; closing a laptop lid or choosing Sleep still pauses OS3.") : ""}
       ${CFG.lid_supported ? `<label class="sw"><input type="checkbox" id="lidawake" ${CFG.lid_awake ? "checked" : ""}><span><b>Keep running with the lid closed</b><span class="muted">OS3 keeps working when you close this MacBook. macOS asks for your password to switch it on or off. The Mac really stays on, also in a bag, and uses battery: best on the charger.</span></span></label>` : ""}
       ${sw("stream_chat", "Show answers as they're written", "OS3 shows a chat answer while the model is still writing it, so the first words appear sooner. Turn this off if answers ever look wrong. (ChatGPT / Codex on Mac and Linux.)")}
+      <div style="display:flex;align-items:flex-start;gap:14px;padding:14px 0;border-top:1px solid var(--line)"><input type="number" id="maxpar" min="1" max="100" step="1" value="${esc(CFG.max_codex)}" aria-label="Chats at once" style="width:64px;height:32px;flex:none;border-radius:8px;background:transparent;border:1px solid var(--line);padding:0 8px"><span><b style="font-weight:600;display:block">Chats at once</b><span class="muted">How many chats, workers and background jobs are answered at the same time, from 1 to 100. Each one running uses about 250 MB of memory: when this computer is short of it, the next ones wait their turn.</span></span></div>
       ${sw("watchdog", "Watch over this computer's link to OS3", "Restarts the rabbit-agent (the program that connects this computer to OS3) when it gets stuck.")}
       ${sw("share_reports", "Share problem reports", "Anonymous notes to the developer when something breaks or gets fixed.")}</div>
     <div class="card" style="margin-top:16px"><h2>Connection details</h2>
@@ -743,6 +744,11 @@ VIEWS.settings = {static: true, async draw() {
     try { const r = await post("lid_awake", {on: want}); lid.checked = r.on; toast(r.on ? "This Mac keeps running with the lid closed" : "This Mac sleeps again when the lid closes"); }
     catch (err) { lid.checked = !want; toast(/cancel/.test(err.message) ? "Not changed" : "Could not change it: " + err.message.slice(0, 80)); }
     lid.disabled = false;
+  };
+  $("#maxpar").onchange = async (e) => {
+    const n = Math.min(100, Math.max(1, Math.round(Number(e.target.value)) || 1)); e.target.value = n;
+    try { await post("config", {max_codex: n}); CFG.max_codex = n; toast(`Up to ${n} at once`); }
+    catch (err) { e.target.value = CFG.max_codex; toast("Could not save this setting"); }
   };
   document.querySelectorAll("[data-k]").forEach(i => i.onchange = async () => {
     try { await post("config", {[i.dataset.k]: i.checked}); toast("Saved"); }
