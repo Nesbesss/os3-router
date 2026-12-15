@@ -52,6 +52,8 @@ DEFAULTS = {
     "agents_allow_writes": False,  # changes to real OS3 agents; off again after every Connect
     "agents_demo_url": "",    # a fake OS3 with demo agents (previews only); empty = no "Use demo data"
     "agents_demo_token": "",
+    "agents_bridge_origin": "https://os3.rabbit.tech",  # where Connect via browser runs (tests/previews: a fake OS3 on
+                              # this computer; anything else falls back to https://os3.rabbit.tech)
 }
 
 _lock = threading.Lock()

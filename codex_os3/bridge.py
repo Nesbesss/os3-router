@@ -56,6 +56,15 @@ def _reset():
 _reset()
 
 
+def os3_origin(cfg=None):
+    """The origin the bridge must run on: https://os3.rabbit.tech, or (tests and previews only) a fake OS3 on this
+    computer named by agents_bridge_origin."""
+    o = str((cfg if cfg is not None else config.load()).get("agents_bridge_origin") or OS3_ORIGIN).rstrip("/")
+    if o == OS3_ORIGIN or re.fullmatch(r"http://(localhost|127\.0\.0\.1):\d{1,5}", o):
+        return o
+    return OS3_ORIGIN
+
+
 def _hash(v):
     return hashlib.sha256(str(v).encode()).hexdigest()
 
@@ -101,17 +110,18 @@ def state():
     return "connected"
 
 
-def public_status():
+def public_status(cfg=None):
     """What every router page may see: no code, no session."""
+    origin = os3_origin(cfg)
     with _cv:
         return {"state": state(), "paired": bool(_s["session"]), "transport": _s["transport"],
                 "last_seen": _s["last_sync"] or None, "fetched": _s["fetched"] or None,
-                "os3_origin": OS3_ORIGIN, "interval_ms": INTERVAL_MS}
+                "os3_origin": origin, "interval_ms": INTERVAL_MS}
 
 
-def page_status():
+def page_status(cfg=None):
     """For the router page itself: the status plus the pairing code (pairing another tab replaces the current one)."""
-    out = public_status()
+    out = public_status(cfg)
     with _cv:
         out["code"] = _code()
         out["code_expires"] = _s["code_ts"] + CODE_TTL_S
@@ -133,7 +143,7 @@ def via(path, origin, cfg):
     "os3" (the OS3 tab itself: exact origin, public routes only), or None = refuse."""
     if origin is None:
         return "page"
-    if origin == OS3_ORIGIN:
+    if origin == os3_origin(cfg):
         return "os3" if path in PUBLIC else None
     m = re.fullmatch(r"http://(localhost|127\.0\.0\.1|\[::1\]):(\d{1,5})", origin)
     if m and int(m.group(2)) == int(cfg.get("port") or 0):
@@ -141,16 +151,17 @@ def via(path, origin, cfg):
     return None
 
 
-def cors_headers(who):
-    return [("Access-Control-Allow-Origin", OS3_ORIGIN), ("Vary", "Origin")] if who == "os3" else [("Vary", "Origin")]
+def cors_headers(who, cfg=None):
+    return [("Access-Control-Allow-Origin", os3_origin(cfg)), ("Vary", "Origin")] if who == "os3" else [("Vary", "Origin")]
 
 
-def preflight(path, origin, method, private_network=False):
+def preflight(path, origin, method, private_network=False, cfg=None):
     """Headers for an OPTIONS preflight, or None to refuse it. Only the public bridge routes, only POST, only from
     exactly https://os3.rabbit.tech: never a wildcard, never credentials."""
-    if path not in PUBLIC or origin != OS3_ORIGIN or (method or "").upper() != "POST":
+    allow = os3_origin(cfg)
+    if path not in PUBLIC or origin != allow or (method or "").upper() != "POST":
         return None
-    h = [("Access-Control-Allow-Origin", OS3_ORIGIN), ("Vary", "Origin"), ("Access-Control-Allow-Methods", "POST"),
+    h = [("Access-Control-Allow-Origin", allow), ("Vary", "Origin"), ("Access-Control-Allow-Methods", "POST"),
          ("Access-Control-Allow-Headers", "Content-Type, X-Codex-OS3"), ("Access-Control-Max-Age", "600")]
     if private_network:  # Chrome's Private Network Access: a public https page asking a server on this computer
         h.append(("Access-Control-Allow-Private-Network", "true"))
@@ -164,12 +175,12 @@ def _session_ok(data):
     return isinstance(s, str) and _s["session"] is not None and hmac.compare_digest(_hash(s), _s["session"])
 
 
-def pair(data):
+def pair(data, cfg=None):
     who = data.get("_via")
     if who not in ("page", "os3"):
         raise BackendError(403, "BAD_ORIGIN", "not allowed from here")
-    if who == "page" and data.get("origin") != OS3_ORIGIN:  # the page relays the origin it checked
-        raise BackendError(403, "BAD_ORIGIN", f"the bridge must run in a {OS3_ORIGIN} tab")
+    if who == "page" and data.get("origin") != os3_origin(cfg):  # the page relays the origin it checked
+        raise BackendError(403, "BAD_ORIGIN", f"the bridge must run in a {os3_origin(cfg)} tab")
     with _cv:
         cur = _code()
         if not hmac.compare_digest(_norm_code(data.get("code")), _norm_code(cur)):
@@ -315,11 +326,13 @@ def request(cfg, method, path, body=None):
 def handle(method, path, data, cfg):
     """(status, body) for the agents/bridge routes. Raises BackendError."""
     if method == "POST" and path in PUBLIC:
-        return 200, {"agents/bridge/pair": pair, "agents/bridge/sync": sync, "agents/bridge/bye": bye}[path](data)
+        if path == "agents/bridge/pair":
+            return 200, pair(data, cfg)
+        return 200, {"agents/bridge/sync": sync, "agents/bridge/bye": bye}[path](data)
     if data.get("_via") != "page":
         raise BackendError(403, "BAD_ORIGIN", "not allowed from here")
     if method == "GET" and path == "agents/bridge":
-        return 200, page_status()
+        return 200, page_status(cfg)
     if method == "POST" and path == "agents/bridge/code":
         return 200, new_code()
     return 404, {"error": f"unknown endpoint {method} /api/{path}"}

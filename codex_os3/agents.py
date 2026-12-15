@@ -399,7 +399,7 @@ def connection_status(cfg):
     base = base_url(cfg)
     return {"source": source(cfg), "demo_available": demo_available(cfg), "backend": base,
             "token_url": base + TOKEN_PATH, "token_set": bool(tok), "expiry": token_expiry(tok) if tok else None,
-            "allow_changes": bool(cfg.get("agents_allow_writes")), "bridge": bridge.public_status()}
+            "allow_changes": bool(cfg.get("agents_allow_writes")), "bridge": bridge.public_status(cfg)}
 
 
 def connect(cfg, data):
@@ -492,7 +492,7 @@ def _handle(method, path, data, q, cfg):
         extra = {}
         if cfg["_source"] == "bridge":
             from . import bridge
-            extra["bridge"] = bridge.public_status()
+            extra["bridge"] = bridge.public_status(cfg)
         if not configured(cfg):
             return 200, dict(extra, connected=False, backend=base_url(cfg), source=cfg["_source"])
         s = snapshot(cfg, fresh=q.get("fresh") == "1")

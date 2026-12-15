@@ -2,6 +2,10 @@
 kept in memory. Tests and the preview run against it, so nothing touches a real OS3 account.
 
   python3 tests/fake_os3.py --port 11537 --token demo-token     # serve with demo agents until killed
+
+Like the real web app it also has a page (/) that signs the browser in with a cookie, and GET /api/auth/token, which
+gives that browser its sign-in token ({"accessToken": ...}; empty when signed out), so the in-browser bridge can be
+tried against it.
 """
 import argparse, copy, json, re, threading, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,11 +38,15 @@ class FakeOS3:
         self.deleted = {}
         self.calls = []          # (method, path, body) of every request, for the tests
         self.redirect = None     # a path: answer every request with a 302 there (like a sign-in page)
+        self.session = "fake-session-" + uuid.uuid4().hex[:8]   # the browser's sign-in cookie (set by GET /)
         self.lock = threading.Lock()
         self.httpd = None
 
     # -- the routes ---------------------------------------------------------
-    def handle(self, method, path, body, auth):
+    def handle(self, method, path, body, auth, cookie=""):
+        if method == "GET" and path == "/api/auth/token":  # the web app's own token, for a signed-in browser only
+            signed_in = f"os3_fake={self.session}" in [c.strip() for c in (cookie or "").split(";")]
+            return 200, {"accessToken": self.token if signed_in else ""}
         if auth != f"Bearer {self.token}":
             return 401, {"code": "UNAUTHORIZED", "message": "sign in again"}
         s = self.state
@@ -118,6 +126,16 @@ class FakeOS3:
                     body = json.loads(raw) if raw else {}
                 except ValueError:
                     body = {}
+                if self.command == "GET" and self.path.split("?")[0] in ("/", "/index.html"):
+                    page = ("<!doctype html><title>fake OS3</title><h1>fake OS3</h1>"
+                            "<p>Signed in (demo). Run the OS3 Router bridge here.</p>").encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Set-Cookie", f"os3_fake={fake.session}; HttpOnly; SameSite=Lax; Path=/")
+                    self.send_header("Content-Length", str(len(page)))
+                    self.end_headers()
+                    self.wfile.write(page)
+                    return
                 with fake.lock:
                     fake.calls.append((self.command, self.path, body))
                     if fake.redirect:
@@ -127,7 +145,7 @@ class FakeOS3:
                         self.end_headers()
                         return
                     code, out = fake.handle(self.command, self.path.split("?")[0], body,
-                                            self.headers.get("Authorization", ""))
+                                            self.headers.get("Authorization", ""), self.headers.get("Cookie", ""))
                 data = json.dumps(out).encode()
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")

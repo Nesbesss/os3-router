@@ -151,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
             from . import bridge
             h = bridge.preflight(path[len("/api/"):], self.headers.get("Origin"),
                                  self.headers.get("Access-Control-Request-Method"),
-                                 self.headers.get("Access-Control-Request-Private-Network") == "true")
+                                 self.headers.get("Access-Control-Request-Private-Network") == "true", config.load())
             if h is None or not self.ui_ok(config.load()):
                 return self.send(403, b"", "text/plain", [("Vary", "Origin")])
             return self.send(204, b"", "text/plain", h)
@@ -185,6 +185,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(302, b"", "text/plain", [
                 ("Location", "/"),
                 ("Set-Cookie", f"cxos3={cfg['api_key']}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000")])
+        if path == "/agents/bridge.js":  # the bridge script the Agents page hands out (bookmarklet / snippet)
+            if not self.ui_ok(cfg):
+                return self.send(401, b"unauthorized", "text/plain")
+            with open(os.path.join(UI_DIR, "bridge.js"), "rb") as f:
+                return self.send(200, f.read(), "text/javascript; charset=utf-8", [("Cache-Control", "no-store")])
         if path in ("", "/ui", "/index.html", "/app", "/agents"):
             if not self.ui_ok(cfg):
                 return self.send(401, b"unauthorized: open this page on the router's machine, "
@@ -227,7 +232,7 @@ class Handler(BaseHTTPRequestHandler):
             if who is None:
                 return self.send(403, {"error": "not allowed from this origin", "code": "BAD_ORIGIN"},
                                  headers=[("Vary", "Origin")])
-            cors = bridge.cors_headers(who)
+            cors = bridge.cors_headers(who, cfg)
         if method == "POST" and self.headers.get("X-Codex-OS3") != "1":
             return self.send(403, {"error": "missing X-Codex-OS3 header"}, headers=cors)
         q = {}

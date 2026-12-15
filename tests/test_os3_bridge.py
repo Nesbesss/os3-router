@@ -348,5 +348,79 @@ class Bridge(unittest.TestCase):
         self.assertEqual(config.load()["agents_source"], "bridge")
 
 
+class BridgeScript(unittest.TestCase):
+    """The script the user runs in his OS3 tab (codex_os3/ui/bridge.js)."""
+    JS = pathlib.Path(server.UI_DIR, "bridge.js")
+
+    def setUp(self):
+        self.js = self.JS.read_text(encoding="utf-8")
+
+    def test_never_touches_cookies_or_storage(self):
+        for bad in ("document.cookie", "localStorage", "sessionStorage", "indexedDB", "credentials: \"include\"",
+                    "eval(", "innerHTML", "\"*\")", "'*')"):
+            self.assertNotIn(bad, self.js)
+        # the sign-in token is fetched in the tab and used only in the Authorization header to OS3 itself
+        self.assertIn('fetch("/api/auth/token", {credentials: "same-origin"', self.js)
+        self.assertNotRegex(self.js, r"call\([^)]*token")
+        self.assertIn('credentials: "omit"', self.js)  # the fallback to the router carries no cookie either
+
+    def test_strict_origins(self):
+        self.assertIn("if (location.origin !== OS3)", self.js)
+        self.assertIn("if (e.origin !== ROUTER", self.js)
+        self.assertIn("e.source !== window.opener && e.source !== popup", self.js)
+        self.assertIn("postMessage({os3bridge: 1, type: \"call\", id: id, route: route, body: body}, ROUTER)", self.js)
+
+    def test_the_same_request_list_as_the_router(self):
+        js = set()
+        for m, expr in __import__("re").findall(r'\["(GET|POST|PATCH|DELETE)", ("/api/[^\]]+)\]', self.js):
+            js.add((m, "".join(bridge.ID if part.strip() == "ID" else part.strip().strip('"')
+                               for part in expr.split("+"))))
+        self.assertEqual(js, {(m, p.pattern) for m, p in bridge.ALLOWED})
+
+    def test_it_parses(self):
+        node = next((p for p in ("/usr/local/bin/node", os.path.expanduser("~/.local/bin/node"), "/usr/bin/node")
+                     if os.path.exists(p)), None)
+        if node is None:
+            self.skipTest("no node here")
+        filled = self.js.replace("__ROUTER__", "http://localhost:11536").replace("__OS3__", OS3).replace("__CODE__", "ABCD-EFGH")
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+            f.write(filled)
+        try:
+            import subprocess
+            r = subprocess.run([node, "--check", f.name], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        finally:
+            os.unlink(f.name)
+
+    def test_served_to_the_page_only(self):
+        srv = server.Server(("127.0.0.1", 0))
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        try:
+            url = "http://127.0.0.1:%d/agents/bridge.js" % srv.server_address[1]
+            with urllib.request.urlopen(url, timeout=10) as r:
+                self.assertEqual(r.headers["Content-Type"], "text/javascript; charset=utf-8")
+                self.assertIsNone(r.headers["Access-Control-Allow-Origin"])
+                self.assertIn("__CODE__", r.read().decode())
+            req = urllib.request.Request(url, headers={"Host": "evil.example"})  # DNS rebinding
+            with self.assertRaises(urllib.error.HTTPError):
+                urllib.request.urlopen(req, timeout=10)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
+class FakeSignIn(unittest.TestCase):
+    def test_the_fake_os3_gives_a_token_only_to_its_signed_in_browser(self):
+        fake = FakeOS3(TAB_TOKEN)
+        url = fake.start()
+        try:
+            self.assertEqual(http(url + "/api/auth/token")[1], {"accessToken": ""})
+            with urllib.request.urlopen(url + "/", timeout=10) as r:
+                cookie = r.headers["Set-Cookie"].split(";")[0]
+            self.assertEqual(http(url + "/api/auth/token", headers={"Cookie": cookie})[1], {"accessToken": TAB_TOKEN})
+        finally:
+            fake.stop()
+
+
 if __name__ == "__main__":
     unittest.main()
