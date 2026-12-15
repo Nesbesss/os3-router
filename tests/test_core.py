@@ -205,6 +205,35 @@ class ContinueByLastReply(unittest.TestCase):
             self.assertIsNone(sessions.plan(k, m2)[1], label)
             sessions.done(k, None, m2, False)
 
+    def test_a_worker_step_continues_past_the_state_message_os3_appends(self):
+        """OS3's workers end every request with an assistant "call" of their own (id os3_…) and its result, the state of
+        the user's computers, and swap that pair for a new one in the next request."""
+        state = lambda n: [{"role": "assistant", "content": None, "tool_calls": [{"id": f"os3_{n}", "type": "function", "function": {"name": "node_states", "arguments": "{}"}}]},
+                           {"role": "tool", "tool_call_id": f"os3_{n}", "content": f"<node-states>{n}</node-states>"}]
+        base = [self.sysm, self.first]
+        k = sessions.key(base, TOOLS)
+        m1 = base + state(1)
+        self.assertEqual(sessions.plan(k, m1), (True, None, None))
+        sessions.done(k, "W1", m1, True, self.call)                     # we answered with a tool call
+        result = {"role": "tool", "tool_call_id": "call_abc123", "content": "done"}
+        m2 = base + [self.call, result] + state(2)
+        tracked, th, delta = sessions.plan(k, m2)
+        self.assertEqual((th, sessions.VIA.pop(k, None)), ("W1", "anchor"))
+        self.assertEqual(delta, [self.call, result] + state(2))          # our call, its result and the new state: nothing older
+        second = dict(self.call, tool_calls=[{"id": "call_def456", "type": "function", "function": {"name": "shell", "arguments": "{}"}}])
+        sessions.done(k, "W1", m2, True, second)
+        m3 = base + [self.call, result, second, {"role": "tool", "tool_call_id": "call_def456", "content": "ok"}] + state(3)
+        tracked, th, delta = sessions.plan(k, m3)
+        self.assertEqual((th, len(delta)), ("W1", 4))
+        sessions.done(k, None, m3, False)
+        # an answer that isn't ours after our reply still means: not continued
+        k2, base2 = self.stored(self.call)
+        other = base2 + [self.call, result, {"role": "assistant", "content": "someone else"}] + state(4)
+        self.assertIsNone(sessions.plan(k2, other)[1])
+        sessions.done(k2, None, other, False)
+        self.assertFalse(sessions.os3_own({"role": "assistant", "content": "words", "tool_calls": state(1)[0]["tool_calls"]}))
+        self.assertFalse(sessions.os3_own(self.call))
+
     def test_no_reply_stored_means_no_guessing(self):
         k, base = self.stored(None)
         m2 = base + [{"role": "assistant", "content": "changed"}, self.call, {"role": "tool", "tool_call_id": "call_abc123", "content": "done"}]
@@ -232,6 +261,180 @@ class ContinueByLastReply(unittest.TestCase):
         self.assertEqual(seen, [None, "T-eng"])
         row = store.q("SELECT mode FROM requests WHERE id=?", (t2.rid,))[0]
         self.assertEqual(row["mode"], "resume·anchor")
+        sessions.done(t2.task, None, [], False)
+
+
+class ContinueUnderNewKey(unittest.TestCase):
+    """The shapes in the request log (15 Dec 2026): OS3 rewrites a chat's system message between the user's turns (and
+    sometimes the first message or the tool list), so the session key changes mid-conversation and every turn started
+    fresh. The session is found again by our own last reply, and told word for word what changed."""
+    rules = [f"rule {i}: keep it short" for i in range(40)]
+    sysm = staticmethod(lambda t: {"role": "system", "content": "\n".join(ContinueUnderNewKey.rules + [f"Current time: {t}"])})
+    snap = staticmethod(lambda t: {"role": "user", "content": f"<supplementary-context>{t}</supplementary-context>"})
+    call = {"role": "assistant", "content": None, "tool_calls": [{"id": "call_rekey1", "type": "function",
+                                                                  "function": {"name": "shell", "arguments": "{}"}}]}
+    state = staticmethod(lambda n: [{"role": "assistant", "content": None, "tool_calls": [{"id": f"os3_{n}", "type": "function", "function": {"name": "node_states", "arguments": "{}"}}]},
+                                    {"role": "tool", "tool_call_id": f"os3_{n}", "content": f"<node-states>{n}</node-states>"}])
+
+    def start(self, msgs, thread, reply, tools=TOOLS):
+        k = sessions.key(msgs, tools)
+        self.assertEqual(sessions.plan(k, msgs, tools), (True, None, None))
+        sessions.done(k, thread, msgs, True, reply, tools)
+        return k
+
+    def test_chat_continues_when_os3_rewrites_its_system_message(self):
+        first = {"role": "user", "content": "what is on my calendar?"}
+        answer = {"role": "assistant", "content": "You have two meetings today, at 10:00 and at 14:00."}
+        k1 = self.start([self.sysm("10:00"), first, self.snap(1)], "C-sys", answer)
+        m2 = [self.sysm("10:05"), first, {"role": "user", "content": "(snapshot stripped)"}, answer,
+              {"role": "user", "content": "and tomorrow?"}, self.snap(2)]
+        k2 = sessions.key(m2, TOOLS)
+        self.assertNotEqual(k1, k2)
+        tracked, th, delta = sessions.plan(k2, m2, TOOLS)
+        self.assertEqual((tracked, th, sessions.VIA.get(k2)), (True, "C-sys", "rekey"))
+        self.assertEqual(delta, m2[3:])                                     # every new message, untouched
+        note = sessions.NOTE[k2]
+        self.assertIn("- Current time: 10:00\n+ Current time: 10:05", note)  # the changed line, word for word
+        self.assertNotIn("rule 3", note)                                    # unchanged lines are not sent again
+        self.assertEqual(sessions.WHY[k2]["was"], "new_key")
+        self.assertTrue(sessions.WHY[k2]["sys_changed"])
+        sessions.done(k2, "C-sys", m2, True, {"role": "assistant", "content": "Tomorrow is free."}, TOOLS)
+        self.assertIsNone(store.session_get(k1))                            # the session moved to the new key
+        self.assertEqual(store.session_get(k2)["thread"], "C-sys")
+        sessions.done(k2, None, m2, False)
+
+    def test_a_large_system_change_is_sent_in_full(self):
+        first = {"role": "user", "content": "hello there"}
+        answer = {"role": "assistant", "content": "Hello! What can I do?"}
+        self.start([{"role": "system", "content": "old a\nold b"}, first, self.snap(1)], "C-big", answer)
+        m2 = [{"role": "system", "content": "new x\nnew y"}, first, answer, {"role": "user", "content": "hm"}]
+        k2 = sessions.key(m2, TOOLS)
+        self.assertEqual(sessions.plan(k2, m2, TOOLS)[1], "C-big")
+        self.assertEqual(sessions.NOTE[k2], sessions.SYS_REPLACED + "\nnew x\nnew y")
+        sessions.done(k2, None, m2, False)
+
+    def test_worker_continues_when_system_and_first_message_change(self):
+        task = {"role": "user", "content": "<task>rename the files</task>"}
+        self.start([self.sysm("09:00"), task] + self.state(1), "W-rekey", self.call)
+        task2 = {"role": "user", "content": "<task>rename the files</task>\n<amendment>only the PDFs</amendment>"}
+        result = {"role": "tool", "tool_call_id": "call_rekey1", "content": "ok"}
+        m2 = [self.sysm("09:01"), task2, self.call, result] + self.state(2)
+        k2 = sessions.key(m2, TOOLS)
+        tracked, th, delta = sessions.plan(k2, m2, TOOLS)
+        self.assertEqual((th, delta), ("W-rekey", [self.call, result] + self.state(2)))
+        note = sessions.NOTE[k2]
+        self.assertIn(sessions.FIRST_CHANGED + "\n[user]\n" + task2["content"], note)  # the amended task, in full
+        self.assertIn("+ Current time: 09:01", note)
+        sessions.done(k2, None, m2, False)
+
+    def test_first_message_by_its_text(self):
+        """Seen live: the first message changed as a whole but not its text (nothing to tell), or one line of a long one."""
+        doc = "\n".join(f"line {i} of the attached report" for i in range(200))
+        first = {"role": "user", "content": [{"type": "text", "text": doc}]}
+        answer = {"role": "assistant", "content": "The report covers two hundred lines of findings."}
+        q = {"role": "user", "content": "what does it cover?"}                    # (a plain answer also needs a shared message)
+        self.start([self.sysm("03:00"), first, q], "C-first", answer, TOOLS[:1])
+        same = dict(first, name="user-1")                                     # a field the model never sees
+        m2 = [self.sysm("03:00"), same, q, answer, {"role": "user", "content": "and?"}]
+        k2 = sessions.key(m2, TOOLS[:1])
+        self.assertEqual(sessions.plan(k2, m2, TOOLS[:1])[1], "C-first")
+        self.assertNotIn(k2, sessions.NOTE)
+        self.assertFalse(sessions.WHY[k2]["first_changed"])
+        sessions.done(k2, "C-first", m2, True, {"role": "assistant", "content": "That is all of it."}, TOOLS[:1])
+        edited = {"role": "user", "content": [{"type": "text", "text": doc.replace("line 7 of", "line 7 (corrected) of")}]}
+        m3 = [self.sysm("03:00"), edited, q, answer, {"role": "user", "content": "and?"},
+              {"role": "assistant", "content": "That is all of it."}, {"role": "user", "content": "sure?"}]
+        k3 = sessions.key(m3, TOOLS[:1])
+        self.assertEqual(sessions.plan(k3, m3, TOOLS[:1])[1], "C-first")
+        self.assertEqual(sessions.NOTE[k3], sessions.FIRST_LINES + "\n- line 7 of the attached report\n+ line 7 (corrected) of the attached report")
+        sessions.done(k3, None, m3, False)
+
+    def test_a_changed_tool_list_is_passed_on(self):
+        first = {"role": "user", "content": "check the disk"}
+        self.start([self.sysm("08:00"), first], "W-tools", self.call)
+        new_tool = {"type": "function", "function": {"name": "disk_usage", "description": "Report disk use.", "parameters": {}}}
+        tools2 = TOOLS[1:] + [new_tool]
+        m2 = [self.sysm("08:00"), first, self.call, {"role": "tool", "tool_call_id": "call_rekey1", "content": "ok"}]
+        k2 = sessions.key(m2, tools2)
+        self.assertEqual(sessions.plan(k2, m2, tools2)[1], "W-tools")
+        note = sessions.NOTE[k2]
+        self.assertIn(P.tool_line(new_tool), note)
+        self.assertIn(sessions.TOOLS_GONE.format(names=TOOLS[0]["function"]["name"]), note)
+        self.assertNotIn("system message", note)
+        sessions.done(k2, None, m2, False)
+
+    def test_another_chat_with_the_same_short_answer_is_not_continued(self):
+        done = {"role": "assistant", "content": "Done."}
+        self.start([self.sysm("07:00"), {"role": "user", "content": "turn the lights off"}, self.snap(1)], "C-a", done)
+        other = [self.sysm("07:01"), {"role": "user", "content": "water the plants"}, done, {"role": "user", "content": "thanks"}]
+        k2 = sessions.key(other, TOOLS)
+        self.assertIsNone(sessions.plan(k2, other, TOOLS)[1])
+        self.assertEqual(sessions.WHY[k2], {"reason": "new_key", "rescue": "text_reply_without_shared_history"})
+        sessions.done(k2, None, other, False)
+
+    def test_not_continued_when_nothing_follows_or_the_old_session_is_busy(self):
+        first = {"role": "user", "content": "busy check"}
+        m1 = [self.sysm("06:00"), first]
+        k1 = self.start(m1, "W-busy", self.call)
+        last = [self.sysm("06:01"), first, self.call]                         # our reply is the last message
+        k2 = sessions.key(last, TOOLS)
+        self.assertIsNone(sessions.plan(k2, last, TOOLS)[1])
+        self.assertEqual(sessions.WHY[k2]["rescue"], "no_answer_to_follow")
+        sessions.done(k2, None, last, False)
+        sessions.plan(k1, m1 + [{"role": "user", "content": "x"}], TOOLS)  # the old key is running right now
+        m2 = last + [{"role": "tool", "tool_call_id": "call_rekey1", "content": "ok"}]
+        k3 = sessions.key(m2, TOOLS)
+        self.assertIsNone(sessions.plan(k3, m2, TOOLS)[1])
+        self.assertEqual(sessions.WHY[k3]["rescue"], "its_session_is_busy")
+        sessions.done(k3, None, m2, False)
+        sessions.done(k1, None, m1, False)
+
+    def test_why_a_step_starts_fresh(self):
+        m = [self.sysm("05:00"), {"role": "user", "content": "reasons"}]
+        k = sessions.key(m, TOOLS)
+        sessions.plan(k, m, TOOLS)
+        self.assertEqual(sessions.WHY[k]["reason"], "new_conversation")
+        sessions.done(k, None, m, False)                                   # a failed call drops the session
+        sessions.plan(k, m, TOOLS)
+        self.assertEqual(sessions.WHY[k]["reason"], "dropped_after_failure")
+        sessions.done(k, "T-idle", m, True, self.call, TOOLS)
+        with mock.patch.object(sessions, "TTL", -1):
+            sessions.sweep()
+        sessions.plan(k, m, TOOLS)
+        self.assertEqual(sessions.WHY[k]["reason"], "swept_idle")
+        sessions.done(k, "T-idle", m + [{"role": "assistant", "content": "first"}, {"role": "user", "content": "more"}], True, self.call, TOOLS)
+        rewritten = m + [{"role": "assistant", "content": "first, edited"}, {"role": "assistant", "content": "someone else"}, self.snap(1)]
+        sessions.plan(k, rewritten, TOOLS)
+        self.assertEqual(sessions.WHY[k]["reason"], "history_rewritten")
+        sessions.done(k, None, rewritten, False)
+
+    def test_engine_continues_tells_what_changed_and_logs_no_content(self):
+        from codex_os3 import codex_runner, config, engine
+        prompts, resumes = [], []
+
+        def run(cfg, prompt, model, schema, alive, images, resume, keep, **kw):
+            prompts.append(prompt)
+            resumes.append(resume)
+            return '{"kind":"tool_call","content":"","calls":[{"tool":"create_task","arguments_json":"{}"}]}', {}, "T-rekey", None
+        tools = [{"type": "function", "function": {"name": "create_task", "parameters": {}}}]
+        cfg = dict(config.load(), engine="exec", role_routing=False)
+        first = {"role": "user", "content": "SECRET-WORDS engine rekey test"}
+        with mock.patch.object(codex_runner, "run", side_effect=run):
+            t1 = engine.Turn(cfg, {"model": "gpt-6-luna", "messages": [self.sysm("04:00"), first, self.snap(1)], "tools": tools}, lambda: True)
+            reply, _ = t1.run()
+            t2 = engine.Turn(cfg, {"model": "gpt-6-luna", "tools": tools, "messages": [self.sysm("04:02"), first, reply,
+                             {"role": "tool", "tool_call_id": reply["tool_calls"][0]["id"], "content": "ok"}, self.snap(2)]}, lambda: True)
+            t2.run()
+        if t1.role not in ("chat", "worker"):
+            self.skipTest(f"classified as {t1.role}")
+        self.assertNotEqual(t1.task, t2.task)
+        self.assertEqual(resumes, [None, "T-rekey"])
+        self.assertTrue(prompts[1].startswith(sessions.SYS_CHANGED + "\n- Current time: 04:00\n+ Current time: 04:02\n\n"))
+        self.assertIn("[tool result: create_task]\nok", prompts[1])
+        self.assertEqual(store.q("SELECT mode FROM requests WHERE id=?", (t2.rid,))[0]["mode"], "resume·rekey")
+        evs = store.q("SELECT kind, msg, data FROM events WHERE task IN (?, ?) AND kind IN ('fresh_reason', 'session_rekey')", (t1.task, t2.task))
+        self.assertEqual([e["kind"] for e in evs], ["fresh_reason", "session_rekey"])
+        self.assertFalse(any("SECRET" in (e["msg"] + (e["data"] or "")) or "Current time" in (e["data"] or "") for e in evs))
         sessions.done(t2.task, None, [], False)
 
 
@@ -495,12 +698,14 @@ class ClaudeBackendTest(unittest.TestCase):
 
     def test_cmd_and_limits(self):
         from codex_os3 import claude_runner as C
-        cmd = C.build_cmd({"effort": "medium"}, "claude-opus-5-5-ultra", {"type": "object"})
-        self.assertEqual(cmd[cmd.index("--model") + 1], "claude-opus-5-5")
-        self.assertEqual(cmd[cmd.index("--effort") + 1], "max")
-        self.assertEqual(cmd[cmd.index("--tools") + 1], "")
-        self.assertIn("--no-session-persistence", cmd)
-        self.assertIn("--resume", C.build_cmd({"effort": "low"}, "claude-sonnet-5", resume="abc"))
+        with mock.patch.object(C, "supports", return_value=False):  # (never ask whatever claude this machine has)
+            cmd = C.build_cmd({"effort": "medium"}, "claude-opus-5-5-ultra", {"type": "object"})
+            self.assertEqual(cmd[cmd.index("--model") + 1], "claude-opus-5-5")
+            self.assertEqual(cmd[cmd.index("--effort") + 1], "max")
+            self.assertEqual(cmd[cmd.index("--tools") + 1], "")
+            self.assertIn("--no-session-persistence", cmd)
+            self.assertNotIn("--safe-mode", cmd)
+            self.assertIn("--resume", C.build_cmd({"effort": "low"}, "claude-sonnet-5", resume="abc"))
         rl = C.limits({"unifiedWindows": {"five_hour": {"utilization": 0.39, "resetsAt": 1},
                                           "seven_day": {"utilization": 0.44, "resetsAt": 2}}})
         self.assertEqual((rl["primary"]["used_percent"], rl["secondary"]["window_minutes"]), (39.0, 10080))
@@ -698,7 +903,7 @@ class SetupChoiceTest(unittest.TestCase):
         from codex_os3 import onboarding as O
         c = self.apply(self.cfg(), "claude")
         self.assertEqual({k: v["model"] for k, v in c["roles"].items()},
-                         {"chat": "claude-sonnet-5-5", "worker": "claude-sonnet-5-5", "background": "claude-haiku-4-5"})
+                         {"chat": "claude-sonnet-5-5", "worker": "claude-sonnet-5-5", "background": "claude-haiku-5-5"})
         self.assertEqual((O.choice(c), O.backends(c)), ("claude", {"claude"}))
         b = self.apply(self.cfg(), "both")
         self.assertEqual(O.choice(b), "both")
@@ -863,8 +1068,8 @@ class CapacityTest(unittest.TestCase):
     def test_background_never_takes_the_last_place(self):
         import threading
         from codex_os3 import codex_runner as C
-        with mock.patch.object(C, "_slots", None), mock.patch.object(C, "_bg", None), mock.patch.object(C, "_bg_n", None):
-            cfg = {"max_codex": 3}
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}):
+            cfg = {"max_codex": 3, "min_free_mb": 0}
             alive = lambda: True
             bg = [C.take(cfg, "background", alive), C.take(cfg, "background", alive)]   # two of three places
             got = []
@@ -885,6 +1090,114 @@ class CapacityTest(unittest.TestCase):
             again = [C.take(cfg, "worker", alive) for _ in range(3)]   # all three are free again: nothing leaked
             for r in again:
                 r()
+
+    def test_a_hundred_calls_run_at_once_and_the_next_one_waits(self):
+        import threading
+        from codex_os3 import codex_runner as C
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}):
+            cfg, alive = {"max_codex": 100, "min_free_mb": 0}, lambda: True   # (the number alone: not this machine's memory)
+            held = [C.take(cfg, "chat", alive) for _ in range(100)]   # none of these waits
+            self.assertEqual(C._running["all"], 100)
+            got = []
+            t = threading.Thread(target=lambda: got.append(C.take(cfg, "chat", alive)))
+            t.start()
+            t.join(0.3)
+            self.assertFalse(got)                         # the 101st waits for a place
+            held.pop()()
+            t.join(3)
+            self.assertEqual(len(got), 1)                 # and gets the one that came free, at once
+            for r in held + got:
+                r()
+                r()                                       # giving a place back twice frees it once
+            self.assertEqual(C._running["all"], 0)
+
+    def test_a_raised_setting_lets_waiting_calls_through(self):
+        import threading
+        from codex_os3 import codex_runner as C
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}):
+            alive = lambda: True
+            first = C.take({"max_codex": 1, "min_free_mb": 0}, "chat", alive)
+            got = []
+            t = threading.Thread(target=lambda: got.append(C.take({"max_codex": 1, "min_free_mb": 0}, "chat", alive)))
+            t.start()
+            t.join(0.3)
+            self.assertFalse(got)                         # one place, taken
+            third = C.take({"max_codex": 3, "min_free_mb": 0}, "chat", alive)   # the setting was raised: the next request brings it
+            t.join(3)
+            self.assertEqual(len(got), 1)                 # the waiting one runs too, without a restart
+            for r in [first, third] + got:
+                r()
+
+    def test_little_free_memory_holds_back_the_fourth_process_not_the_first_three(self):
+        import threading
+        from codex_os3 import codex_runner as C, platform_util
+        cfg, alive = {"max_codex": 100, "min_free_mb": 600}, lambda: True
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}), mock.patch.object(C, "_starts", []), \
+                mock.patch.object(C.store, "event") as event, mock.patch.object(platform_util, "available_mb", return_value=700):
+            held = [C.take(cfg, "chat", alive) for _ in range(3)]      # these always run
+            with self.assertRaises(C.ClientGone):                       # 700 MB free: a fourth would leave less than 600
+                C.take(cfg, "chat", lambda: False)
+            self.assertEqual(event.call_args.args[0], "memory_wait")
+            inside = C.take(cfg, "chat", alive, process=False)          # a call inside the long-running Codex starts nothing
+            C.take(dict(cfg, min_free_mb=0), "chat", alive)()           # switched off
+            got = []
+            t = threading.Thread(target=lambda: got.append(C.take(cfg, "chat", alive)))
+            t.start()
+            t.join(0.3)
+            self.assertFalse(got)                                       # waits …
+            held.pop()()
+            inside()
+            t.join(4)
+            self.assertEqual(len(got), 1)                               # … until one of the first three is done
+
+    def test_processes_that_just_started_count_before_they_have_grown(self):
+        from codex_os3 import codex_runner as C, platform_util
+        cfg = {"max_codex": 100, "min_free_mb": 600}
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}), mock.patch.object(C, "_starts", []), \
+                mock.patch.object(C.store, "event"), mock.patch.object(platform_util, "available_mb", return_value=4000):
+            n = 0
+            try:
+                for _ in range(100):                                    # a hundred chats in the same moment, 4 GB free
+                    C.take(cfg, "chat", lambda: False)
+                    n += 1
+            except C.ClientGone:
+                pass
+            self.assertEqual(n, 13)                                     # 13 x 250 MB fit above the 600 MB that stay free
+            with mock.patch.object(platform_util, "available_mb", return_value=None):
+                C.take(cfg, "chat", lambda: False)                      # no reading (Windows): only the number counts
+
+    def test_saving_the_number_from_the_app(self):
+        from codex_os3 import config, ui_api
+        with mock.patch.object(ui_api.config, "save", return_value=dict(config.DEFAULTS)) as save, mock.patch.object(ui_api.store, "event"):
+            for bad in (0, 101, -1, "many", None, True):
+                self.assertEqual(ui_api.handle("POST", "config", {"max_codex": bad}, {}, dict(config.DEFAULTS))[0], 400, bad)
+            save.assert_not_called()
+            self.assertEqual(ui_api.handle("POST", "config", {"max_codex": "100", "min_free_mb": "0"}, {}, dict(config.DEFAULTS))[0], 200)
+            self.assertEqual(save.call_args[0][0], {"max_codex": 100, "min_free_mb": 0})
+
+    def test_free_memory_is_read_on_linux_and_macos(self):
+        from codex_os3 import platform_util as PU
+        with mock.patch.object(PU, "_mem", [0.0, None]), mock.patch.object(PU.sys, "platform", "linux"), \
+                mock.patch("builtins.open", mock.mock_open(read_data="MemTotal: 32000000 kB\nMemAvailable:    4384984 kB\n")):
+            self.assertEqual(PU.available_mb(), 4282)
+        vm = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 13398.\nPages active: 201838.\n" \
+             "Pages inactive: 198498.\nPages speculative: 3360.\nPages purgeable: 100.\n"
+        with mock.patch.object(PU, "_mem", [0.0, None]), mock.patch.object(PU.sys, "platform", "darwin"), \
+                mock.patch.object(PU.subprocess, "run", return_value=mock.Mock(stdout=vm)) as run:
+            self.assertEqual(PU.available_mb(), (13398 + 198498 + 3360 + 100) * 16384 // (1024 * 1024))
+            PU.available_mb()
+            self.assertEqual(run.call_count, 1)                         # asked again within the second: the same reading
+        with mock.patch.object(PU, "_mem", [0.0, None]), mock.patch.object(PU.sys, "platform", "win32"):
+            self.assertIsNone(PU.available_mb())
+
+    def test_the_setting_stays_between_one_and_a_hundred(self):
+        from codex_os3 import codex_runner as C, config
+        self.assertEqual(C.parallel({"max_codex": 0}), config.DEFAULTS["max_codex"])
+        self.assertEqual(C.parallel({}), config.DEFAULTS["max_codex"])
+        self.assertEqual(C.parallel({"max_codex": "x"}), config.DEFAULTS["max_codex"])
+        self.assertEqual(C.parallel({"max_codex": -4}), 1)
+        self.assertEqual(C.parallel({"max_codex": 5000}), 100)
+        self.assertEqual(C.parallel({"max_codex": "40"}), 40)
 
 
 class AppServerStartTest(unittest.TestCase):
@@ -1040,6 +1353,53 @@ class FdLimitTest(unittest.TestCase):
         fake.setrlimit.assert_not_called()
 
 
+class ClaudeEffortTest(unittest.TestCase):
+    """OS3's "none" slider reached the Claude CLI as the model name claude-haiku-5-5-none."""
+    def cfg(self, **roles):  # (os3_effort: these cases are about what happens when OS3's effort is the one used)
+        return {"model": "gpt-6-luna", "effort": "medium", "role_routing": True, "roles": roles, "os3_effort": True}
+
+    def test_none_on_a_listed_claude_role_becomes_its_lowest_level(self):
+        from codex_os3 import roles
+        cfg = self.cfg(chat={"model": "claude-haiku-5-5", "effort": "low"})
+        with mock.patch.object(roles, "claude_installed", return_value=True):
+            self.assertEqual(roles.pick(cfg, "chat", "gpt-6-luna", os3_effort="none"), "claude-haiku-5-5-low")
+
+    def test_unlisted_claude_model_takes_the_cli_levels(self):
+        from codex_os3 import roles
+        self.assertEqual(roles.fit_effort("claude-new-7-0", "none"), "low")
+        self.assertEqual(roles.fit_effort("claude-new-7-0", "ultra"), "max")
+        self.assertEqual(roles.fit_effort("claude-new-7-0", "xhigh"), "xhigh")
+        self.assertEqual(roles.fit_effort("claude-new-7-0", "bogus"), "medium")
+
+    def test_a_codex_model_that_lists_none_keeps_its_name_clean(self):
+        from codex_os3 import roles
+        from codex_os3.codex_runner import split_model
+        listed = [{"slug": "gpt-test", "name": "t", "efforts": ["none", "low", "medium"],
+                   "default_effort": "low", "backend": "codex"}]
+        cfg = self.cfg(chat={"model": "gpt-test", "effort": "low"})
+        with mock.patch.object(roles, "all_codex_models", return_value=listed), \
+                mock.patch.object(roles, "claude_installed", return_value=False):
+            model = roles.pick(cfg, "chat", "gpt-6-luna", os3_effort="none")
+        self.assertEqual(model, "gpt-test-none")
+        self.assertEqual(split_model(model, "medium"), ("gpt-test", "none"))
+
+    def test_split_model_takes_none_off_the_name(self):
+        from codex_os3.codex_runner import split_model
+        self.assertEqual(split_model("claude-haiku-5-5-none", "medium"), ("claude-haiku-5-5", "none"))
+
+    def test_haiku_5_5_is_offered_with_the_levels_the_cli_accepts(self):
+        from codex_os3 import roles
+        with mock.patch.object(roles, "claude_installed", return_value=True), \
+                mock.patch.object(roles, "all_codex_models", return_value=[]):
+            slugs = {m["slug"]: m for m in roles.available_models()}
+        self.assertEqual(slugs["claude-haiku-5-5"]["efforts"], ["low", "medium", "high", "xhigh", "max"])
+        self.assertEqual(slugs["claude-haiku-5-5"]["default_effort"], "low")
+
+    def test_claude_cli_never_gets_none(self):
+        from codex_os3 import claude_runner
+        self.assertEqual(claude_runner.EFFORTS["none"], "low")
+
+
 class UpdaterTest(unittest.TestCase):
     def test_install_from_release_archive(self):
         import io, tarfile
@@ -1078,9 +1438,28 @@ class UpdaterTest(unittest.TestCase):
 
 
 class EffortTest(unittest.TestCase):
-    def test_os3_slider_wins(self):
-        from codex_os3 import roles
+    def test_the_apps_effort_is_used(self):
+        """OS3 sends an effort with every request, also when nobody chose one there ("default": it picks, usually
+        low or none). On a real router the workers were set to xhigh in the app and ran at low for weeks."""
+        from codex_os3 import config, roles
+        self.assertFalse(config.DEFAULTS["os3_effort"])
         cfg = {"role_routing": True, "model": "gpt-6-luna", "effort": "medium",
+               "roles": {"worker": {"model": "gpt-6-sol", "effort": "xhigh"}, "chat": {"model": "gpt-6-luna", "effort": "medium"}},
+               "fallback": {"worker": {"model": "gpt-6-luna", "effort": "high"}}}
+        self.assertEqual(roles.pick(cfg, "worker", "gpt-6-luna", "low"), "gpt-6-sol-xhigh")
+        self.assertEqual(roles.pick(cfg, "chat", "gpt-6-luna", "none"), "gpt-6-luna-medium")
+        self.assertEqual(roles.pick_fallback(cfg, "worker", "low"), "gpt-6-luna-high")
+        # a role without an effort of its own still takes OS3's before the general default
+        cfg["roles"]["chat"] = {"model": "gpt-6-luna"}
+        self.assertEqual(roles.pick(cfg, "chat", "gpt-6-luna", "high"), "gpt-6-luna-high")
+        self.assertEqual(roles.pick(cfg, "chat", "gpt-6-luna"), "gpt-6-luna-medium")
+        # one model for everything: the id decides, OS3's effort doesn't
+        self.assertEqual(roles.pick(dict(cfg, role_routing=False), "worker", "gpt-6-luna", "high"), "gpt-6-luna")
+        self.assertEqual(roles.pick(dict(cfg, role_routing=False), "worker", "gpt-6-luna-low", "high"), "gpt-6-luna-low")
+
+    def test_os3_slider_wins_when_asked_to(self):
+        from codex_os3 import roles
+        cfg = {"role_routing": True, "model": "gpt-6-luna", "effort": "medium", "os3_effort": True,
                "roles": {"worker": {"model": "gpt-6-sol", "effort": "medium"}}}
         self.assertEqual(roles.requested_effort({"reasoning_effort": "xhigh"}), "xhigh")
         self.assertEqual(roles.requested_effort({"reasoning": {"effort": "High"}}), "high")

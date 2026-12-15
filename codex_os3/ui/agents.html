@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>os3-router · Agents</title>
+<style>
+/* rabbit OS3 look: colours, type and controls taken from the OS3 web app's own stylesheet (settings pages) */
+:root {
+  color-scheme: dark;
+  --bg: #131516; --text: #ebebeb; --text2: #8a8e99; --line: #2a2a2a;
+  --border-1: hsla(0,0%,100%,.06); --border-2: hsla(0,0%,100%,.1);
+  --input-bg: #26282a; --input-border: hsla(0,0%,100%,.12);
+  --accent: #ff4612; --accent-ink: #ff5120; --on-accent: #fff;
+  --yellow: #f9a800; --red: #c1121c; --bad: #ff6b6b; --ok: #3fbf86;
+  --overlay: hsla(0,0%,8%,.94);
+  --font: "Power Grotesk", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #d5d8dc; --text: #000; --text2: #4a5560; --line: #b8bcc2;
+    --border-1: rgba(0,0,0,.06); --border-2: rgba(0,0,0,.1);
+    --input-bg: #fff; --input-border: rgba(0,0,0,.12); --accent-ink: #ad300c; --bad: #c1121c; --ok: #00703c;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 200 17px/1.45 var(--font); letter-spacing: -.01em; -webkit-font-smoothing: antialiased; }
+header { display: flex; align-items: center; gap: 20px; padding: 18px 48px; border-bottom: 1px solid var(--line); }
+header h1 { font-size: 24px; margin: 0; font-weight: 200; }
+header a { color: var(--text2); text-decoration: none; font-size: 15px; }
+header a:hover { color: var(--accent-ink); }
+.pill { margin-left: auto; font-size: 13px; padding: 4px 12px; border-radius: 24px; border: 1px solid var(--line); color: var(--text2); }
+.pill.ok { color: var(--ok); border-color: var(--ok); }
+.pill.bad { color: var(--bad); border-color: var(--bad); }
+main { max-width: 900px; margin: 0 auto; padding: 32px 48px 64px; }
+.card { border-top: 1px solid var(--border-2); padding: 18px 0; }
+h2 { font-size: 24px; font-weight: 200; color: var(--text); margin: 40px 0 8px; }
+main > h2:first-child { margin-top: 0; }
+.row { display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap; }
+.name { font-size: 20px; font-weight: 400; }
+.handle, .meta { color: var(--text2); font-size: 14px; }
+.desc { color: var(--text2); margin: 6px 0 10px; }
+.dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; background: var(--text); }
+.btn { font: inherit; font-size: 15px; padding: 7px 18px; border-radius: 24px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; }
+.btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.primary:hover:not(:disabled) { color: var(--on-accent); filter: brightness(1.1); }
+.btn.danger { color: var(--bad); }
+.btn.danger.solid { background: var(--red); border-color: var(--red); color: #fff; }
+.btn:disabled { opacity: .4; cursor: default; }
+.spacer { flex: 1; }
+input[type=text], input[type=password], textarea { font: inherit; font-size: 17px; font-weight: 200; padding: 4px 0 10px; border: none; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--text); }
+input::placeholder, textarea::placeholder { color: var(--text2); opacity: .55; }
+input:focus, textarea:focus { outline: none; border-bottom-color: var(--accent); box-shadow: 0 1px 0 var(--accent); }
+select { font: inherit; font-size: 15px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text); }
+select:focus { outline: none; border-color: var(--accent); }
+select:disabled, input:disabled, textarea:disabled { opacity: .5; }
+input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
+textarea { width: 100%; min-height: 120px; resize: vertical; line-height: 1.45; }
+.models { display: grid; grid-template-columns: 120px 1fr; gap: 8px 14px; align-items: center; margin: 10px 0; }
+.models label { color: var(--text2); font-size: 15px; }
+.models select { max-width: 520px; }
+.confirm { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--red); border-radius: 18px; }
+.confirm p { margin: 0 0 10px; }
+details summary { cursor: pointer; color: var(--text2); font-size: 15px; margin-top: 8px; }
+details summary:hover { color: var(--accent-ink); }
+.note { color: var(--text2); font-size: 15px; }
+.err { color: var(--bad); font-size: 15px; }
+.team { display: inline-block; padding: 3px 12px; margin: 2px 6px 2px 0; border: 1px solid var(--line); border-radius: 24px; font-size: 14px; color: var(--text2); }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--overlay); color: #fff;
+  padding: 10px 18px; border-radius: 24px; font-size: 15px; opacity: 0; transition: opacity .2s; display: flex; gap: 12px; align-items: center; pointer-events: none; }
+.toast.show { opacity: 1; }
+.toast button { font: inherit; font-size: 13px; background: transparent; color: #fff; border: 1px solid hsla(0,0%,100%,.3); border-radius: 24px; padding: 3px 12px; cursor: pointer; }
+.guide { margin: 10px 0 18px; padding-left: 22px; color: var(--text2); font-size: 16px; }
+.guide li { margin: 4px 0; }
+.guide a { color: var(--accent-ink); word-break: break-all; }
+code { font: 13px var(--mono); background: var(--input-bg); padding: 1px 6px; border-radius: 6px; word-break: break-all; }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--text2); }
+.banner { margin: 10px 0; padding: 12px 16px; border: 1px solid var(--accent); border-radius: 18px; color: var(--accent-ink); font-weight: 400; }
+h3.sub { font-size: 19px; font-weight: 400; margin: 16px 0 4px; display: flex; align-items: center; gap: 12px; }
+h3.sub .pill { margin-left: 0; }
+.guide .btn { padding: 3px 14px; font-size: 14px; margin: 2px 4px; }
+#b-code { font-size: 15px; letter-spacing: .08em; }
+#token-panel { margin-top: 18px; }
+.readonly { margin: 0 0 12px; padding: 2px 0 2px 12px; border-left: 2px solid var(--yellow); color: var(--text2); font-size: 15px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>os3-router · Agents</h1>
+  <a href="/">&larr; Dashboard</a>
+  <span class="pill" id="live">…</span>
+</header>
+<main>
+  <h2>Connection</h2>
+  <section class="card" id="conn">
+    <div class="row"><span id="conn-state" class="note">…</span><span class="spacer"></span>
+      <button class="btn" id="use-demo">Use demo data</button>
+      <button class="btn" id="use-os3" hidden>Use my OS3</button></div>
+    <div id="expired" class="banner" hidden>Sign-in expired, paste a new token. OS3 no longer accepts the saved sign-in token, so your agents can't be shown until you paste a fresh one below.</div>
+    <div id="bridge-panel">
+      <h3 class="sub">Connect via browser <span class="pill" id="b-state">not connected</span></h3>
+      <p class="note">Uses the OS3 tab you are already signed in to. Your OS3 sign-in stays in that tab: this router never sees, stores or asks for it.</p>
+      <ol class="guide" id="b-steps">
+        <li>Press <button class="btn primary" id="b-open">Open OS3</button> to open <span id="b-origin">https://os3.rabbit.tech</span> in a new tab. Sign in there if it asks. Keep this page open.</li>
+        <li>Press <button class="btn" id="b-copy">Copy bridge</button> (or once: drag <a class="btn" id="b-bookmarklet" href="#" title="drag me to your bookmarks bar">OS3 Router bridge</a> to your bookmarks bar).</li>
+        <li>In the OS3 tab, open the JavaScript console (Chrome: View &rsaquo; Developer &rsaquo; JavaScript Console; Safari: Develop &rsaquo; Show JavaScript Console), paste and press Enter. With the bookmark: click it in the OS3 tab and type the pairing code <code id="b-code">&hellip;</code>.</li>
+      </ol>
+      <div class="row"><span class="note" id="b-seen"></span><span class="spacer"></span>
+        <button class="btn" id="b-new" title="forget the connected tab and make a new pairing code">New code</button></div>
+      <div id="b-msg" class="note" style="margin-top:8px"></div>
+      <textarea id="b-text" readonly hidden aria-label="bridge to copy" style="min-height:80px;font:12px var(--mono)"></textarea>
+    </div>
+    <details id="token-panel"><summary>Other way: paste a sign-in token (only if Connect via browser does not work for you; OS3 may refuse a token used outside the browser)</summary>
+    <ol class="guide" id="guide">
+      <li>Sign in to OS3 in your browser: <a id="g-base" href="https://os3.rabbit.tech" target="_blank" rel="noopener">https://os3.rabbit.tech</a></li>
+      <li>In that same browser, open the token address: <a id="g-token-url" href="https://os3.rabbit.tech/api/auth/token" target="_blank" rel="noopener">https://os3.rabbit.tech/api/auth/token</a></li>
+      <li>Copy the token value. The page may show JSON like <code>{"accessToken":"eyJ…"}</code>: copy the text between the quotes after accessToken (pasting the whole JSON works too).</li>
+      <li>Paste it into Sign-in token below and press Connect.</li>
+    </ol>
+    <div class="row" style="align-items:flex-end">
+      <label class="field">OS3 address <input type="text" id="base" value="https://os3.rabbit.tech" size="28" spellcheck="false"></label>
+      <label class="field" style="flex:1">Sign-in token <input type="password" id="token" autocomplete="off" spellcheck="false" placeholder="paste the token here"></label>
+      <button class="btn primary" id="connect">Connect</button>
+    </div>
+    <div id="conn-msg" class="note" style="margin-top:8px"></div>
+    </details>
+    <label class="row" id="allow-wrap" style="margin-top:8px" hidden><input type="checkbox" id="allow"> <strong>Allow changes</strong> <span class="note">rename, model, create, edit, delete and undo on your real OS3 agents. Off after every Connect.</span></label>
+  </section>
+  <div id="off" class="card" hidden></div>
+  <div id="err" class="err"></div>
+  <section id="on" hidden>
+    <div id="ro-note" class="readonly" hidden>Read-only: these are your real OS3 agents. Turn on Allow changes above to edit them.</div>
+    <h2>New agent</h2>
+    <div class="card">
+      <div class="row">
+        <input type="text" id="new-name" placeholder="name" maxlength="40" aria-label="new agent name">
+        <input type="text" id="new-desc" placeholder="what it does (the main rabbit reads this to pick who gets a task)" style="flex:1" maxlength="300" aria-label="new agent description">
+        <button class="btn primary" id="create">Create</button>
+      </div>
+      <details><summary>instructions (optional)</summary><textarea id="new-prompt" placeholder="how this agent works"></textarea></details>
+    </div>
+    <h2>Agents <span class="meta" id="count"></span></h2>
+    <div id="list"></div>
+    <div id="teams-wrap" hidden><h2>Teams (rabbit holes)</h2><div class="card" id="teams"></div></div>
+  </section>
+</main>
+<div class="toast" id="toast"><span id="toast-text"></span></div>
+<script>
+"use strict";
+const api = async (path, opts={}) => {
+  const r = await fetch("/api/" + path, opts);
+  let body = null; try { body = await r.json(); } catch (e) {}
+  if (!r.ok) { const e = new Error((body && body.error) || ("HTTP " + r.status)); e.code = body && body.code; e.status = r.status; e.signin = !!(body && body.signin_expired); throw e; }
+  return body;
+};
+const post = (path, body={}) => api(path, {method:"POST", headers:{"Content-Type":"application/json","X-Codex-OS3":"1"}, body: JSON.stringify(body)});
+const $ = (id) => document.getElementById(id);
+function el(tag, attrs={}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else if (k === "text") n.textContent = v; else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k !== null && k !== undefined) n.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return n;
+}
+let toastTimer = null;
+function toast(text, action) {
+  const t = $("toast"); $("toast-text").textContent = text;
+  t.querySelectorAll("button").forEach(b => b.remove());
+  if (action) t.append(el("button", {text: action.label, onclick: () => { t.classList.remove("show"); t.style.pointerEvents = "none"; action.run(); }}));
+  t.style.pointerEvents = action ? "auto" : "none";
+  t.classList.add("show"); clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.classList.remove("show"); t.style.pointerEvents = "none"; }, action ? 9000 : 3000);
+}
+
+const COLORS = {default:"var(--text)", red:"#ff2b00", orange:"#ff7514", yellow:"#ffed00", green:"#00bb2d", jade:"#00a36c", teal:"#00a8b5", sky:"#0085ca", blue:"#0092c8", violet:"#924e8c", purple:"#924e8c", magenta:"#d22d6f", pink:"#d22d6f"};  // the OS3 rabbit palette
+const ROLES = [["conversation", "chat"], ["agent", "tasks"]];
+let state = null, rev = null, conns = [], connModels = {}, open = {}, busy = false, stale = false;
+let conn = null, readOnly = false;   // the Connection panel: which server, and whether changes are allowed
+
+function fmtExpiry(x) {
+  if (!x) return "";
+  if (!x.jwt) return "token expiry unknown (not a JWT)";
+  if (!x.expires) return "token expiry unknown (the JWT has no expiry)";
+  const ms = x.expires * 1000, mins = Math.round((ms - Date.now()) / 60000), when = new Date(ms).toLocaleString();
+  if (mins <= 0) return "token expired " + when;
+  return "token expires " + when + " (in " + (mins < 120 ? mins + " min" : Math.round(mins / 60) + " h") + ")";
+}
+function updateGuide() {
+  const b = $("base").value.trim().replace(/\/+$/, "");
+  const ok = /^https?:\/\/[^\/\s]+$/.test(b);
+  $("g-base").textContent = b; $("g-token-url").textContent = b + "/api/auth/token";
+  $("g-base").href = ok ? b : "#"; $("g-token-url").href = ok ? b + "/api/auth/token" : "#";
+}
+const BRIDGE_STATES = {not_connected: "not connected", connected: "connected", tab_closed: "OS3 tab closed", signed_out: "signed out in the OS3 tab"};
+function renderConn() {
+  if (!conn) return;
+  const demo = conn.source === "demo", viaTab = conn.source === "bridge";
+  const b = bstat || conn.bridge || {state: "not_connected"};
+  $("use-demo").hidden = !conn.demo_available || demo;
+  $("use-os3").hidden = !demo;
+  $("allow-wrap").hidden = demo || !(viaTab ? b.paired : conn.token_set);
+  $("allow").checked = !!conn.allow_changes;
+  readOnly = !demo && !conn.allow_changes;
+  if (document.activeElement !== $("base")) { $("base").value = conn.backend; updateGuide(); }
+  if (conn.source === "os3" && conn.token_set) $("token-panel").open = true;
+  $("conn-state").textContent = demo ? "Showing demo data from a fake OS3 server, not your agents."
+    : viaTab && b.paired ? "Your OS3 through your own signed-in browser tab · " + (readOnly ? "read-only" : "changes allowed") + " · " + BRIDGE_STATES[b.state]
+    : conn.source === "os3" && conn.token_set ? "Your OS3 at " + conn.backend + " with a pasted token · " + (readOnly ? "read-only" : "changes allowed") + " · " + fmtExpiry(conn.expiry)
+    : "Not connected to your OS3 yet: follow the three steps below.";
+}
+async function loadConn() { try { conn = await api("agents/connection"); renderConn(); } catch (e) { $("conn-msg").textContent = e.message; } }
+function reset() { state = null; rev = null; conns = []; connModels = {}; open = {}; $("list").replaceChildren(); $("on").hidden = true; }
+
+// a new list waits while the user is typing in a card, has a card's editor open or an action is under way
+function editing() {
+  const a = document.activeElement;
+  return busy || Object.values(open).some(Boolean) || !!(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.closest("#list"));
+}
+
+async function poll() {
+  try {
+    const r = await api("agents" + (rev ? "?since=" + rev : ""));
+    $("err").textContent = ""; $("expired").hidden = true;
+    renderConn();
+    if (!r.connected) { showOff(r); return; }
+    $("off").hidden = true; $("on").hidden = false;
+    const t = new Date((r.fetched || Date.now() / 1000) * 1000).toLocaleTimeString();
+    $("live").textContent = (r.source === "demo" ? "demo · " : "live · ") + t; $("live").className = "pill ok";
+    if (r.bridge && r.bridge.state !== "connected") {  // the last list the tab sent stays visible, marked as such
+      $("live").textContent = BRIDGE_STATES[r.bridge.state] + " · list from " + t; $("live").className = "pill bad";
+    }
+    if (r.changed) { state = r; rev = r.rev; if (editing()) stale = true; else render(); }
+  } catch (e) {
+    $("live").textContent = "not updating"; $("live").className = "pill bad";
+    if (e.signin) {  // the sign-in was refused: say so instead of showing an empty or old list
+      reset(); $("expired").hidden = false; $("err").textContent = "";
+      if (conn && conn.source === "bridge") {
+        $("expired").textContent = "Signed out of OS3 in the bridge tab. Sign in again in that tab: the list comes back by itself.";
+        $("live").textContent = "signed out";
+      } else {
+        $("expired").textContent = "Sign-in expired, paste a new token. OS3 no longer accepts the saved sign-in token, so your agents can't be shown until you paste a fresh one below.";
+        $("live").textContent = "sign-in expired";
+      }
+    } else $("err").textContent = e.message;
+  }
+}
+function showOff(r) {
+  $("on").hidden = true; $("off").hidden = false; $("live").textContent = "off"; $("live").className = "pill";
+  $("off").replaceChildren(el("p", {class: "note", text: "No agents to show yet: Connect via browser with the three steps above" + (conn && conn.demo_available ? ", or press Use demo data." : ".")}));
+}
+
+function modelLabel(m) {
+  if (!m) return "same as main";
+  const c = conns.find(x => x.id === m.connectionId);
+  return (c ? c.name : m.connectionId) + " · " + m.model + (m.effort ? " · " + m.effort : "");
+}
+function modelSelect(agent, role) {
+  const cur = (agent.models || {})[role] || null;
+  const s = el("select", {"aria-label": role + " model for " + agent.name, disabled: readOnly});
+  s.append(el("option", {value: "", text: "same as main"}));
+  let found = !cur;
+  for (const c of conns) {
+    const g = el("optgroup", {label: c.name});
+    const ms = connModels[c.id] || (c.model ? [{id: c.model, name: c.model}] : []);
+    for (const m of ms) {
+      const sel = !!(cur && cur.connectionId === c.id && cur.model === m.id);
+      if (sel) found = true;
+      g.append(el("option", {value: JSON.stringify({connectionId: c.id, model: m.id}), text: m.name, selected: sel}));
+    }
+    s.append(g);
+  }
+  if (!found) s.append(el("option", {value: JSON.stringify(cur), text: modelLabel(cur), selected: true}));
+  s.addEventListener("change", async () => {
+    const models = Object.assign({}, agent.models || {});
+    if (s.value === "") delete models[role];
+    else {
+      const v = JSON.parse(s.value);
+      models[role] = {connectionId: v.connectionId, model: v.model};
+      if (cur && cur.connectionId === v.connectionId && cur.model === v.model && cur.effort) models[role].effort = cur.effort;
+    }
+    await change(agent, {models: Object.keys(models).length ? models : null}, (role === "agent" ? "tasks" : "chat") + " model is now " + (s.value === "" ? "same as main" : modelLabel(models[role])));
+  });
+  return s;
+}
+
+async function change(agent, changes, done) {
+  busy = true;
+  try {
+    await post("agents/update", {id: agent.id, changes, version: agent.version});
+    toast(agent.name + ": " + done);
+  } catch (e) {
+    toast(e.code === "RABBIT_CHANGED" ? agent.name + " was changed somewhere else; this shows the new version. Try again." : agent.name + ": " + e.message);
+  } finally { busy = false; rev = null; await poll(); render(); }
+}
+
+function closeBox(key) { open[key] = false; render(); }
+function renameRow(agent) {
+  const key = agent.id + ":rename";
+  const inp = el("input", {type: "text", value: agent.name, maxlength: "40", "aria-label": "new name for " + agent.name});
+  const save = async () => { const v = inp.value.trim(); open[key] = false; if (v && v !== agent.name) await change(agent, {name: v}, "renamed to " + v); else render(); };
+  inp.addEventListener("keydown", e => { if (e.key === "Enter") save(); if (e.key === "Escape") closeBox(key); });
+  return el("div", {class: "row"}, inp, el("button", {class: "btn primary", text: "Save", onclick: save}),
+            el("button", {class: "btn", text: "Cancel", onclick: () => closeBox(key)}));
+}
+
+function deleteBox(agent) {
+  const key = agent.id + ":delete";
+  const typed = el("input", {type: "text", placeholder: agent.name, "aria-label": "type the name to confirm"});
+  const go = el("button", {class: "btn danger solid", text: "Delete " + agent.name, disabled: true});
+  typed.addEventListener("input", () => { go.disabled = typed.value.trim() !== agent.name; });
+  go.addEventListener("click", async () => {
+    go.disabled = true; busy = true;
+    try {
+      await post("agents/delete", {id: agent.id, confirm: typed.value});
+      open[key] = false;
+      toast(agent.name + " deleted", {label: "Undo", run: async () => {
+        try { await post("agents/restore", {id: agent.id}); toast(agent.name + " is back"); }
+        catch (e) { toast("could not bring it back: " + e.message); }
+        rev = null; poll();
+      }});
+    } catch (e) { toast("not deleted: " + e.message); }
+    finally { busy = false; rev = null; await poll(); render(); }
+  });
+  return el("div", {class: "confirm"},
+    el("p", {text: "Delete " + agent.name + "? Type its name to confirm. You can undo it right after."}),
+    el("div", {class: "row"}, typed, go, el("button", {class: "btn", text: "Cancel", onclick: () => closeBox(key)})));
+}
+
+function editBox(agent) {
+  const key = agent.id + ":edit";
+  const det = el("details", {open: !!open[key]});
+  det.addEventListener("toggle", () => { open[key] = det.open; if (!det.open && stale) render(); });
+  const desc = el("input", {type: "text", value: agent.description || "", maxlength: "300", style: "width:100%;margin:6px 0", "aria-label": "description of " + agent.name});
+  const ta = el("textarea", {"aria-label": "instructions for " + agent.name}); ta.value = agent.prompt || "";
+  det.append(el("summary", {text: "instructions and description"}), desc, ta,
+    el("div", {class: "row", style: "margin-top:6px"},
+      el("button", {class: "btn primary", text: "Save", disabled: readOnly, onclick: async () => {
+        const ch = {};
+        if (ta.value !== (agent.prompt || "")) ch.prompt = ta.value;
+        if (desc.value !== (agent.description || "")) ch.description = desc.value;
+        if (!Object.keys(ch).length) { toast("nothing changed"); return; }
+        open[key] = false; await change(agent, ch, "instructions saved"); }}),
+      el("button", {class: "btn", text: "Close", onclick: () => closeBox(key)}),
+      el("span", {class: "meta", text: (agent.skills === null || agent.skills === undefined) ? "skills: all" : "skills: " + agent.skills.length})));
+  return det;
+}
+
+function agentCard(agent, isMain) {
+  const card = el("div", {class: "card", "data-id": agent.id});
+  card.append(open[agent.id + ":rename"] ? renameRow(agent) : el("div", {class: "row"},
+    el("span", {class: "dot", style: "background:" + (COLORS[agent.color] || COLORS.default)}),
+    el("span", {class: "name", text: agent.name}),
+    agent.handle ? el("span", {class: "handle", text: "@" + agent.handle}) : null,
+    isMain ? el("span", {class: "meta", text: "main rabbit"}) : null,
+    el("span", {class: "spacer"}),
+    el("button", {class: "btn", text: "Rename", disabled: readOnly, onclick: () => {
+      open[agent.id + ":rename"] = true; render();
+      const i = document.querySelector(`[data-id="${CSS.escape(agent.id)}"] input`); if (i) { i.focus(); i.select(); } }}),
+    isMain ? null : el("button", {class: "btn danger", text: "Delete…", disabled: readOnly, onclick: () => { open[agent.id + ":delete"] = true; render(); }})));
+  if (isMain) {
+    card.append(el("p", {class: "note", text: "The main rabbit's instructions and models are set in OS3 itself (settings, model & billing)."}));
+    return card;
+  }
+  if (agent.description) card.append(el("div", {class: "desc", text: agent.description}));
+  const grid = el("div", {class: "models"});
+  for (const [role, label] of ROLES) grid.append(el("label", {text: label + " model"}), modelSelect(agent, role));
+  card.append(grid, editBox(agent));
+  if (open[agent.id + ":delete"]) card.append(deleteBox(agent));
+  return card;
+}
+
+function render() {
+  if (!state) return;
+  stale = false;
+  $("ro-note").hidden = !readOnly; $("create").disabled = readOnly;
+  if (readOnly) for (const k of Object.keys(open)) open[k] = false;
+  const scroll = window.scrollY;
+  $("list").replaceChildren(agentCard(state.defaultRabbit, true), ...state.rabbits.map(a => agentCard(a, false)));
+  $("count").textContent = "· " + (state.rabbits.length + 1);
+  const teams = state.teams || [];
+  $("teams-wrap").hidden = !teams.length;
+  const names = Object.fromEntries([["default", state.defaultRabbit.name], ...state.rabbits.map(r => [r.id, r.name])]);
+  $("teams").replaceChildren(...teams.map(t => el("div", {class: "row", style: "margin:4px 0"},
+    el("span", {class: "name", style: "font-size:14px", text: t.name || t.id}),
+    ...(t.members || []).map(m => el("span", {class: "team", text: names[m] || m})))));
+  window.scrollTo(0, scroll);
+}
+
+async function loadConnections() {
+  try {
+    conns = (await api("agents/connections")).connections || [];
+    await Promise.all(conns.map(async c => {
+      try { connModels[c.id] = (await post("agents/connections/models", {connectionId: c.id})).models; } catch (e) {}
+    }));
+  } catch (e) { conns = []; }
+  if (!editing()) render(); else stale = true;
+}
+
+$("create").addEventListener("click", async () => {
+  const name = $("new-name").value.trim();
+  if (!name) { toast("give the new agent a name"); $("new-name").focus(); return; }
+  $("create").disabled = true;
+  try {
+    const r = await post("agents/create", {name, description: $("new-desc").value, prompt: $("new-prompt").value});
+    $("new-name").value = ""; $("new-desc").value = ""; $("new-prompt").value = "";
+    toast("created " + ((r.agent && r.agent.name) || name));
+  } catch (e) {
+    toast(e.code === "RABBIT_NAME_TAKEN" ? "an agent named " + name + " already exists" : "not created: " + e.message);
+  } finally { $("create").disabled = false; rev = null; poll(); }
+});
+// a list that arrived while the user was typing shows once they leave the field (late enough not to eat a click)
+document.addEventListener("focusout", () => setTimeout(() => { if (stale && !editing()) render(); }, 400));
+
+// -- Connection panel ------------------------------------------------------------
+$("base").addEventListener("input", updateGuide);
+$("connect").addEventListener("click", async () => {
+  const msg = $("conn-msg");
+  if (!$("token").value.trim()) { msg.className = "err"; msg.textContent = "Paste the sign-in token first."; $("token").focus(); return; }
+  $("connect").disabled = true; msg.className = "note"; msg.textContent = "Connecting…";
+  try {
+    const r = await post("agents/connect", {url: $("base").value, token: $("token").value});
+    $("token").value = "";
+    conn = r;
+    msg.textContent = "Connected: " + r.count + " agents (" + r.names.join(", ") + "). Read-only until you turn on Allow changes.";
+    reset(); renderConn(); await poll(); if (state) await loadConnections();
+  } catch (e) {
+    msg.className = "err"; msg.textContent = "Not connected: " + e.message;
+  } finally { $("connect").disabled = false; }
+});
+async function useSource(src) {
+  try { conn = await post("agents/source", {source: src}); }
+  catch (e) { toast(e.message); return; }
+  $("conn-msg").textContent = "";
+  reset(); renderConn(); await poll(); if (state) await loadConnections();
+}
+$("use-demo").addEventListener("click", () => useSource("demo"));
+$("use-os3").addEventListener("click", () => useSource(bstat && bstat.paired ? "bridge" : (conn && conn.token_set ? "os3" : "bridge")));
+
+// -- Connect via browser: the bridge in the user's own OS3 tab -------------------------------------------
+// The OS3 tab and this page talk with postMessage, checked both ways by exact origin and by window. This page
+// only relays the bridge's pair/sync/bye calls to the router; the OS3 sign-in never leaves that tab.
+let bstat = null, os3Win = null, bridgePeer = null, bridgeTpl = null;
+const os3Origin = () => (bstat && bstat.os3_origin) || "https://os3.rabbit.tech";
+function renderBridge() {
+  if (!bstat) return;
+  $("b-state").textContent = BRIDGE_STATES[bstat.state] || bstat.state;
+  $("b-state").className = "pill" + (bstat.state === "connected" ? " ok" : bstat.state === "not_connected" ? "" : " bad");
+  $("b-origin").textContent = os3Origin();
+  $("b-code").textContent = bstat.code || "\u2026";
+  const ago = bstat.last_seen ? Math.max(0, Math.round(Date.now() / 1000 - bstat.last_seen)) : null;
+  $("b-seen").textContent = bstat.paired ? "OS3 tab " + (bstat.state === "connected" ? "answered " : "last answered ") + ago + " s ago" +
+    (bstat.transport ? " (" + (bstat.transport === "postMessage" ? "through this page" : "directly") + ")" : "") : "";
+  if (bridgeTpl) $("b-bookmarklet").href = "javascript:" + encodeURIComponent(fillBridge(""));
+}
+async function loadBridge() {
+  try { bstat = await api("agents/bridge"); } catch (e) { $("b-msg").textContent = e.message; return; }
+  if (!bridgeTpl) { try { const r = await fetch("/agents/bridge.js"); if (r.ok) bridgeTpl = await r.text(); } catch (e) {} }
+  renderBridge(); renderConn();
+}
+function fillBridge(code) {
+  return bridgeTpl.split("__ROUTER__").join(location.origin).split("__OS3__").join(os3Origin()).split("__CODE__").join(code);
+}
+$("b-open").addEventListener("click", () => {
+  os3Win = window.open(os3Origin() + "/", "os3-bridge-tab");  // no noopener: the bridge answers this page
+  if (!os3Win) $("b-msg").textContent = "The browser blocked the new tab: allow pop-ups for this page, or open " + os3Origin() + " yourself and use the bridge there.";
+});
+$("b-copy").addEventListener("click", async () => {
+  await loadBridge();
+  if (!bridgeTpl || !bstat) { $("b-msg").textContent = "Could not load the bridge from the router."; return; }
+  const text = fillBridge(bstat.code);
+  try { await navigator.clipboard.writeText(text); $("b-msg").textContent = "Copied, with pairing code " + bstat.code + ". Paste it into the OS3 tab's console and press Enter."; $("b-text").hidden = true; }
+  catch (e) { $("b-text").value = text; $("b-text").hidden = false; $("b-text").select(); $("b-msg").textContent = "Copy the selected text below (Cmd+C), then paste it into the OS3 tab's console."; }
+});
+$("b-bookmarklet").addEventListener("click", (e) => { e.preventDefault(); $("b-msg").textContent = "Drag this button to your bookmarks bar, then click the bookmark while you are in the OS3 tab."; });
+$("b-new").addEventListener("click", async () => {
+  try { bstat = await post("agents/bridge/code", {}); renderBridge(); $("b-msg").textContent = "New pairing code: the old tab is no longer connected."; }
+  catch (e) { toast(e.message); }
+});
+window.addEventListener("message", async (e) => {
+  if (e.origin !== os3Origin() || !e.data || e.data.os3bridge !== 1) return;  // exactly the OS3 origin
+  if (!e.source || (e.source !== os3Win && e.source !== window.opener)) return;  // and only a window we know
+  const d = e.data;
+  if (d.type === "hello") { e.source.postMessage({os3bridge: 1, type: "hi"}, e.origin); return; }
+  if (d.type !== "call" || !["pair", "sync", "bye"].includes(d.route) || typeof d.id !== "string") return;
+  bridgePeer = e.source;
+  let status = 502, body = {error: "the router did not answer"};
+  try {
+    const r = await fetch("/api/agents/bridge/" + d.route, {method: "POST", headers: {"Content-Type": "application/json", "X-Codex-OS3": "1"},
+      body: JSON.stringify(Object.assign({}, (d.body && typeof d.body === "object") ? d.body : {}, {origin: e.origin}))});
+    status = r.status; try { body = await r.json(); } catch (x) { body = {}; }
+  } catch (x) { /* router down: the bridge shows it */ }
+  e.source.postMessage({os3bridge: 1, type: "reply", id: d.id, status, body}, e.origin);
+  if (d.route === "pair" && status === 200) {
+    $("b-msg").textContent = "The OS3 tab is connected. Your agents show below, read-only until you turn on Allow changes.";
+    await loadConn(); await loadBridge(); reset(); await poll(); if (state) await loadConnections();
+  }
+});
+// the page drives the bridge's 2.5 s rhythm too: a background tab's own timers can be slowed down by the browser
+setInterval(() => { if (bridgePeer && !bridgePeer.closed) bridgePeer.postMessage({os3bridge: 1, type: "tick"}, os3Origin()); }, 2500);
+$("allow").addEventListener("change", async () => {
+  try { conn = await post("agents/allow-changes", {on: $("allow").checked}); }
+  catch (e) { toast(e.message); }
+  renderConn(); render();
+});
+
+(async () => {
+  await loadConn(); await loadBridge();
+  // opened by the bridge from the OS3 tab (it had no Agents page to talk to): say hello to it
+  if (new URLSearchParams(location.search).get("bridge") === "1" && window.opener) window.opener.postMessage({os3bridge: 1, type: "hi"}, os3Origin());
+  await poll(); if (state) await loadConnections();
+  setInterval(poll, 2500);
+  setInterval(async () => { await loadBridge(); if (state && !conns.length && !editing()) loadConnections(); }, 2500);
+})();
+</script>
+</body>
+</html>
