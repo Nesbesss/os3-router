@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from codex_os3 import agents, bridge, config, server  # noqa: E402
 from fake_os3 import FakeOS3  # noqa: E402
 
-TAB_TOKEN = "tab-signin-7f3a9c"   # what the OS3 tab signs in with; it must never reach the router
+TAB_TOKEN = "test-tab-token"   # what the OS3 tab signs in with; it must never reach the router
 OS3 = "https://os3.rabbit.tech"
 KEYS = {"agents_url": OS3, "agents_token": "", "agents_source": "os3", "agents_allow_writes": False,
         "agents_demo_url": "", "agents_demo_token": "", "port": config.DEFAULTS["port"]}

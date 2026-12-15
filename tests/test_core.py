@@ -1152,7 +1152,7 @@ class CapacityTest(unittest.TestCase):
 
     def test_processes_that_just_started_count_before_they_have_grown(self):
         from codex_os3 import codex_runner as C, platform_util
-        cfg, alive = {"max_codex": 100, "min_free_mb": 600}, lambda: True
+        cfg = {"max_codex": 100, "min_free_mb": 600}
         with mock.patch.object(C, "_running", {"all": 0, "background": 0}), mock.patch.object(C, "_starts", []), \
                 mock.patch.object(C.store, "event"), mock.patch.object(platform_util, "available_mb", return_value=4000):
             n = 0
