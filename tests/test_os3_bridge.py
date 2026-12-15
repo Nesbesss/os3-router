@@ -409,6 +409,40 @@ class BridgeScript(unittest.TestCase):
             srv.server_close()
 
 
+class AgentsPage(unittest.TestCase):
+    PAGE = pathlib.Path(server.UI_DIR, "agents.html")
+
+    def test_connect_via_browser_panel(self):
+        page = self.PAGE.read_text(encoding="utf-8")
+        for text in ("Connect via browser", 'id="b-code"', "Copy bridge", "Open OS3", "agents/bridge/code", "/agents/bridge.js",
+                     "Use demo data", "Allow changes", "Other way: paste a sign-in token"):
+            self.assertIn(text, page)
+        self.assertEqual(page.count('<li>'), 3 + 4)  # three steps for the bridge, the token panel's four
+        # the relay: exact origin and a known window, only the three bridge routes, replies to that origin only
+        self.assertIn("if (e.origin !== os3Origin() || !e.data || e.data.os3bridge !== 1) return;", page)
+        self.assertIn("e.source !== os3Win && e.source !== window.opener", page)
+        self.assertIn('["pair", "sync", "bye"].includes(d.route)', page)
+        for m in __import__("re").finditer(r"postMessage\((.*?)\);", page):
+            self.assertTrue(m.group(1).endswith((", e.origin)", ", e.origin", ", os3Origin()")), m.group(0))
+        self.assertNotIn("document.cookie", page)
+
+    def test_page_script_parses(self):
+        node = next((p for p in ("/usr/local/bin/node", os.path.expanduser("~/.local/bin/node"), "/usr/bin/node")
+                     if os.path.exists(p)), None)
+        if node is None:
+            self.skipTest("no node here")
+        page = self.PAGE.read_text(encoding="utf-8")
+        script = page.split("<script>", 1)[1].split("</script>", 1)[0]
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as f:
+            f.write(script)
+        try:
+            import subprocess
+            r = subprocess.run([node, "--check", f.name], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        finally:
+            os.unlink(f.name)
+
+
 class FakeSignIn(unittest.TestCase):
     def test_the_fake_os3_gives_a_token_only_to_its_signed_in_browser(self):
         fake = FakeOS3(TAB_TOKEN)

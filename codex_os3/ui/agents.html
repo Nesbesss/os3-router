@@ -79,6 +79,11 @@ details summary:hover { color: var(--accent-ink); }
 code { font: 13px var(--mono); background: var(--input-bg); padding: 1px 6px; border-radius: 6px; word-break: break-all; }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--text2); }
 .banner { margin: 10px 0; padding: 12px 16px; border: 1px solid var(--accent); border-radius: 18px; color: var(--accent-ink); font-weight: 400; }
+h3.sub { font-size: 19px; font-weight: 400; margin: 16px 0 4px; display: flex; align-items: center; gap: 12px; }
+h3.sub .pill { margin-left: 0; }
+.guide .btn { padding: 3px 14px; font-size: 14px; margin: 2px 4px; }
+#b-code { font-size: 15px; letter-spacing: .08em; }
+#token-panel { margin-top: 18px; }
 .readonly { margin: 0 0 12px; padding: 2px 0 2px 12px; border-left: 2px solid var(--yellow); color: var(--text2); font-size: 15px; }
 </style>
 </head>
@@ -95,6 +100,20 @@ code { font: 13px var(--mono); background: var(--input-bg); padding: 1px 6px; bo
       <button class="btn" id="use-demo">Use demo data</button>
       <button class="btn" id="use-os3" hidden>Use my OS3</button></div>
     <div id="expired" class="banner" hidden>Sign-in expired, paste a new token. OS3 no longer accepts the saved sign-in token, so your agents can't be shown until you paste a fresh one below.</div>
+    <div id="bridge-panel">
+      <h3 class="sub">Connect via browser <span class="pill" id="b-state">not connected</span></h3>
+      <p class="note">Uses the OS3 tab you are already signed in to. Your OS3 sign-in stays in that tab: this router never sees, stores or asks for it.</p>
+      <ol class="guide" id="b-steps">
+        <li>Press <button class="btn primary" id="b-open">Open OS3</button> to open <span id="b-origin">https://os3.rabbit.tech</span> in a new tab. Sign in there if it asks. Keep this page open.</li>
+        <li>Press <button class="btn" id="b-copy">Copy bridge</button> (or once: drag <a class="btn" id="b-bookmarklet" href="#" title="drag me to your bookmarks bar">OS3 Router bridge</a> to your bookmarks bar).</li>
+        <li>In the OS3 tab, open the JavaScript console (Chrome: View &rsaquo; Developer &rsaquo; JavaScript Console; Safari: Develop &rsaquo; Show JavaScript Console), paste and press Enter. With the bookmark: click it in the OS3 tab and type the pairing code <code id="b-code">&hellip;</code>.</li>
+      </ol>
+      <div class="row"><span class="note" id="b-seen"></span><span class="spacer"></span>
+        <button class="btn" id="b-new" title="forget the connected tab and make a new pairing code">New code</button></div>
+      <div id="b-msg" class="note" style="margin-top:8px"></div>
+      <textarea id="b-text" readonly hidden aria-label="bridge to copy" style="min-height:80px;font:12px var(--mono)"></textarea>
+    </div>
+    <details id="token-panel"><summary>Other way: paste a sign-in token (only if Connect via browser does not work for you; OS3 may refuse a token used outside the browser)</summary>
     <ol class="guide" id="guide">
       <li>Sign in to OS3 in your browser: <a id="g-base" href="https://os3.rabbit.tech" target="_blank" rel="noopener">https://os3.rabbit.tech</a></li>
       <li>In that same browser, open the token address: <a id="g-token-url" href="https://os3.rabbit.tech/api/auth/token" target="_blank" rel="noopener">https://os3.rabbit.tech/api/auth/token</a></li>
@@ -107,6 +126,7 @@ code { font: 13px var(--mono); background: var(--input-bg); padding: 1px 6px; bo
       <button class="btn primary" id="connect">Connect</button>
     </div>
     <div id="conn-msg" class="note" style="margin-top:8px"></div>
+    </details>
     <label class="row" id="allow-wrap" style="margin-top:8px" hidden><input type="checkbox" id="allow"> <strong>Allow changes</strong> <span class="note">rename, model, create, edit, delete and undo on your real OS3 agents. Off after every Connect.</span></label>
   </section>
   <div id="off" class="card" hidden></div>
@@ -176,18 +196,22 @@ function updateGuide() {
   $("g-base").textContent = b; $("g-token-url").textContent = b + "/api/auth/token";
   $("g-base").href = ok ? b : "#"; $("g-token-url").href = ok ? b + "/api/auth/token" : "#";
 }
+const BRIDGE_STATES = {not_connected: "not connected", connected: "connected", tab_closed: "OS3 tab closed", signed_out: "signed out in the OS3 tab"};
 function renderConn() {
   if (!conn) return;
-  const demo = conn.source === "demo";
+  const demo = conn.source === "demo", viaTab = conn.source === "bridge";
+  const b = bstat || conn.bridge || {state: "not_connected"};
   $("use-demo").hidden = !conn.demo_available || demo;
   $("use-os3").hidden = !demo;
-  $("allow-wrap").hidden = demo || !conn.token_set;
+  $("allow-wrap").hidden = demo || !(viaTab ? b.paired : conn.token_set);
   $("allow").checked = !!conn.allow_changes;
   readOnly = !demo && !conn.allow_changes;
   if (document.activeElement !== $("base")) { $("base").value = conn.backend; updateGuide(); }
+  if (conn.source === "os3" && conn.token_set) $("token-panel").open = true;
   $("conn-state").textContent = demo ? "Showing demo data from a fake OS3 server, not your agents."
-    : conn.token_set ? "Your OS3 at " + conn.backend + " · " + (readOnly ? "read-only" : "changes allowed") + " · " + fmtExpiry(conn.expiry)
-    : "Not connected to your OS3 yet: follow the steps below.";
+    : viaTab && b.paired ? "Your OS3 through your own signed-in browser tab · " + (readOnly ? "read-only" : "changes allowed") + " · " + BRIDGE_STATES[b.state]
+    : conn.source === "os3" && conn.token_set ? "Your OS3 at " + conn.backend + " with a pasted token · " + (readOnly ? "read-only" : "changes allowed") + " · " + fmtExpiry(conn.expiry)
+    : "Not connected to your OS3 yet: follow the three steps below.";
 }
 async function loadConn() { try { conn = await api("agents/connection"); renderConn(); } catch (e) { $("conn-msg").textContent = e.message; } }
 function reset() { state = null; rev = null; conns = []; connModels = {}; open = {}; $("list").replaceChildren(); $("on").hidden = true; }
@@ -207,18 +231,27 @@ async function poll() {
     $("off").hidden = true; $("on").hidden = false;
     const t = new Date((r.fetched || Date.now() / 1000) * 1000).toLocaleTimeString();
     $("live").textContent = (r.source === "demo" ? "demo · " : "live · ") + t; $("live").className = "pill ok";
+    if (r.bridge && r.bridge.state !== "connected") {  // the last list the tab sent stays visible, marked as such
+      $("live").textContent = BRIDGE_STATES[r.bridge.state] + " · list from " + t; $("live").className = "pill bad";
+    }
     if (r.changed) { state = r; rev = r.rev; if (editing()) stale = true; else render(); }
   } catch (e) {
     $("live").textContent = "not updating"; $("live").className = "pill bad";
-    if (e.signin) {  // the saved token was refused: say so instead of showing an empty or old list
+    if (e.signin) {  // the sign-in was refused: say so instead of showing an empty or old list
       reset(); $("expired").hidden = false; $("err").textContent = "";
-      $("live").textContent = "sign-in expired";
+      if (conn && conn.source === "bridge") {
+        $("expired").textContent = "Signed out of OS3 in the bridge tab. Sign in again in that tab: the list comes back by itself.";
+        $("live").textContent = "signed out";
+      } else {
+        $("expired").textContent = "Sign-in expired, paste a new token. OS3 no longer accepts the saved sign-in token, so your agents can't be shown until you paste a fresh one below.";
+        $("live").textContent = "sign-in expired";
+      }
     } else $("err").textContent = e.message;
   }
 }
 function showOff(r) {
   $("on").hidden = true; $("off").hidden = false; $("live").textContent = "off"; $("live").className = "pill";
-  $("off").replaceChildren(el("p", {class: "note", text: "No agents to show yet: connect to your OS3 with the steps above" + (conn && conn.demo_available ? ", or press Use demo data." : ".")}));
+  $("off").replaceChildren(el("p", {class: "note", text: "No agents to show yet: Connect via browser with the three steps above" + (conn && conn.demo_available ? ", or press Use demo data." : ".")}));
 }
 
 function modelLabel(m) {
@@ -406,14 +439,82 @@ async function useSource(src) {
   reset(); renderConn(); await poll(); if (state) await loadConnections();
 }
 $("use-demo").addEventListener("click", () => useSource("demo"));
-$("use-os3").addEventListener("click", () => useSource("os3"));
+$("use-os3").addEventListener("click", () => useSource(bstat && bstat.paired ? "bridge" : (conn && conn.token_set ? "os3" : "bridge")));
+
+// -- Connect via browser: the bridge in the user's own OS3 tab -------------------------------------------
+// The OS3 tab and this page talk with postMessage, checked both ways by exact origin and by window. This page
+// only relays the bridge's pair/sync/bye calls to the router; the OS3 sign-in never leaves that tab.
+let bstat = null, os3Win = null, bridgePeer = null, bridgeTpl = null;
+const os3Origin = () => (bstat && bstat.os3_origin) || "https://os3.rabbit.tech";
+function renderBridge() {
+  if (!bstat) return;
+  $("b-state").textContent = BRIDGE_STATES[bstat.state] || bstat.state;
+  $("b-state").className = "pill" + (bstat.state === "connected" ? " ok" : bstat.state === "not_connected" ? "" : " bad");
+  $("b-origin").textContent = os3Origin();
+  $("b-code").textContent = bstat.code || "\u2026";
+  const ago = bstat.last_seen ? Math.max(0, Math.round(Date.now() / 1000 - bstat.last_seen)) : null;
+  $("b-seen").textContent = bstat.paired ? "OS3 tab " + (bstat.state === "connected" ? "answered " : "last answered ") + ago + " s ago" +
+    (bstat.transport ? " (" + (bstat.transport === "postMessage" ? "through this page" : "directly") + ")" : "") : "";
+  if (bridgeTpl) $("b-bookmarklet").href = "javascript:" + encodeURIComponent(fillBridge(""));
+}
+async function loadBridge() {
+  try { bstat = await api("agents/bridge"); } catch (e) { $("b-msg").textContent = e.message; return; }
+  if (!bridgeTpl) { try { const r = await fetch("/agents/bridge.js"); if (r.ok) bridgeTpl = await r.text(); } catch (e) {} }
+  renderBridge(); renderConn();
+}
+function fillBridge(code) {
+  return bridgeTpl.split("__ROUTER__").join(location.origin).split("__OS3__").join(os3Origin()).split("__CODE__").join(code);
+}
+$("b-open").addEventListener("click", () => {
+  os3Win = window.open(os3Origin() + "/", "os3-bridge-tab");  // no noopener: the bridge answers this page
+  if (!os3Win) $("b-msg").textContent = "The browser blocked the new tab: allow pop-ups for this page, or open " + os3Origin() + " yourself and use the bridge there.";
+});
+$("b-copy").addEventListener("click", async () => {
+  await loadBridge();
+  if (!bridgeTpl || !bstat) { $("b-msg").textContent = "Could not load the bridge from the router."; return; }
+  const text = fillBridge(bstat.code);
+  try { await navigator.clipboard.writeText(text); $("b-msg").textContent = "Copied, with pairing code " + bstat.code + ". Paste it into the OS3 tab's console and press Enter."; $("b-text").hidden = true; }
+  catch (e) { $("b-text").value = text; $("b-text").hidden = false; $("b-text").select(); $("b-msg").textContent = "Copy the selected text below (Cmd+C), then paste it into the OS3 tab's console."; }
+});
+$("b-bookmarklet").addEventListener("click", (e) => { e.preventDefault(); $("b-msg").textContent = "Drag this button to your bookmarks bar, then click the bookmark while you are in the OS3 tab."; });
+$("b-new").addEventListener("click", async () => {
+  try { bstat = await post("agents/bridge/code", {}); renderBridge(); $("b-msg").textContent = "New pairing code: the old tab is no longer connected."; }
+  catch (e) { toast(e.message); }
+});
+window.addEventListener("message", async (e) => {
+  if (e.origin !== os3Origin() || !e.data || e.data.os3bridge !== 1) return;  // exactly the OS3 origin
+  if (!e.source || (e.source !== os3Win && e.source !== window.opener)) return;  // and only a window we know
+  const d = e.data;
+  if (d.type === "hello") { e.source.postMessage({os3bridge: 1, type: "hi"}, e.origin); return; }
+  if (d.type !== "call" || !["pair", "sync", "bye"].includes(d.route) || typeof d.id !== "string") return;
+  bridgePeer = e.source;
+  let status = 502, body = {error: "the router did not answer"};
+  try {
+    const r = await fetch("/api/agents/bridge/" + d.route, {method: "POST", headers: {"Content-Type": "application/json", "X-Codex-OS3": "1"},
+      body: JSON.stringify(Object.assign({}, (d.body && typeof d.body === "object") ? d.body : {}, {origin: e.origin}))});
+    status = r.status; try { body = await r.json(); } catch (x) { body = {}; }
+  } catch (x) { /* router down: the bridge shows it */ }
+  e.source.postMessage({os3bridge: 1, type: "reply", id: d.id, status, body}, e.origin);
+  if (d.route === "pair" && status === 200) {
+    $("b-msg").textContent = "The OS3 tab is connected. Your agents show below, read-only until you turn on Allow changes.";
+    await loadConn(); await loadBridge(); reset(); await poll(); if (state) await loadConnections();
+  }
+});
+// the page drives the bridge's 2.5 s rhythm too: a background tab's own timers can be slowed down by the browser
+setInterval(() => { if (bridgePeer && !bridgePeer.closed) bridgePeer.postMessage({os3bridge: 1, type: "tick"}, os3Origin()); }, 2500);
 $("allow").addEventListener("change", async () => {
   try { conn = await post("agents/allow-changes", {on: $("allow").checked}); }
   catch (e) { toast(e.message); }
   renderConn(); render();
 });
 
-(async () => { await loadConn(); await poll(); if (state) await loadConnections(); setInterval(poll, 2500); })();
+(async () => {
+  await loadConn(); await loadBridge();
+  // opened by the bridge from the OS3 tab (it had no Agents page to talk to): say hello to it
+  if (new URLSearchParams(location.search).get("bridge") === "1" && window.opener) window.opener.postMessage({os3bridge: 1, type: "hi"}, os3Origin());
+  await poll(); if (state) await loadConnections();
+  setInterval(async () => { await poll(); await loadBridge(); if (state && !conns.length && !editing()) loadConnections(); }, 2500);
+})();
 </script>
 </body>
 </html>
