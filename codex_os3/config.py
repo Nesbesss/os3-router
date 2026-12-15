@@ -45,6 +45,8 @@ DEFAULTS = {
     "compact_tokens": 0,      # prototype: codex summarizes a task's history above this many tokens (0 = its default)
     "fallback": {},           # role -> {model, effort} used while the role's subscription is at its limit
     "share_reports": None,    # anonymous problem reports to the developer: None = not asked yet
+    "agents_url": "https://os3.rabbit.tech",  # the OS3 server whose agents (rabbits) the Agents page manages
+    "agents_token": "",       # the OS3 sign-in token the Agents page acts with; empty = the page is off. Never shown.
 }
 
 _lock = threading.Lock()

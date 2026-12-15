@@ -334,6 +334,10 @@ def handle(method, path, data, q, cfg):
                 return 200, {"ok": True}, J
         except ValueError as e:
             return 400, {"error": str(e)}, J
+    if path == "agents" or path.startswith("agents/"):  # the user's OS3 agents (rabbits)
+        from . import agents
+        code, out = agents.handle(method, path, data, q, cfg)
+        return code, out, J
     if method == "GET" and path == "onboarding":
         from . import onboarding
         return 200, onboarding.status(cfg), J
@@ -391,6 +395,7 @@ def handle(method, path, data, q, cfg):
             except (OSError, subprocess.SubprocessError):
                 c["lid_awake"] = None
         c["jev_key"] = bool(c.get("jev_key"))  # never echo third-party secrets
+        c["agents_token"] = bool(c.get("agents_token"))
         return 200, c, J  # api_key is shown: the UI is local-only or key-authenticated
     if method == "POST" and path == "lid_awake":  # Mac: keep running with the lid closed (asks for the password)
         if sys.platform != "darwin":

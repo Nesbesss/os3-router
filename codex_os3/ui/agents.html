@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>os3-router · Agents</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f4f4f1; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --ink-3: #8a8983;
+  --line: #e1e0d9; --axis: #c3c2b7; --accent: #2a78d6; --accent-track: #d9e7f8;
+  --good: #0ca30c; --good-ink: #006300; --warn: #fab219; --crit: #d03b3b;
+  --ring: rgba(11,11,11,0.10);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --bg: #111110; --surface: #1a1a19; --ink: #ffffff; --ink-2: #c3c2b7; --ink-3: #8a8983;
+    --line: #2c2c2a; --axis: #383835; --accent: #3987e5; --accent-track: #1f3350;
+    --good-ink: #0ca30c; --ring: rgba(255,255,255,0.10);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: center; gap: 14px; padding: 14px 26px; border-bottom: 1px solid var(--line); background: var(--surface); }
+header h1 { font-size: 16px; margin: 0; font-weight: 700; }
+header a { color: var(--accent); text-decoration: none; font-size: 13px; }
+.pill { margin-left: auto; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); }
+.pill.ok { color: var(--good-ink); border-color: var(--good); }
+.pill.bad { color: var(--crit); border-color: var(--crit); }
+main { max-width: 980px; margin: 0 auto; padding: 18px 26px 60px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin: 22px 0 8px; font-weight: 600; }
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.name { font-size: 16px; font-weight: 650; }
+.handle, .meta { color: var(--ink-3); font-size: 12px; }
+.desc { color: var(--ink-2); margin: 4px 0 8px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; background: var(--axis); }
+.btn { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
+.btn:hover { border-color: var(--axis); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.danger { color: var(--crit); }
+.btn.danger.solid { background: var(--crit); border-color: var(--crit); color: #fff; }
+.btn:disabled { opacity: .5; cursor: default; }
+.spacer { flex: 1; }
+input[type=text], textarea, select { font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+textarea { width: 100%; min-height: 110px; resize: vertical; }
+.models { display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px; align-items: center; margin: 6px 0; }
+.models label { color: var(--ink-2); font-size: 12px; }
+.models select { max-width: 520px; }
+.confirm { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--crit); border-radius: 10px; }
+.confirm p { margin: 0 0 8px; }
+details summary { cursor: pointer; color: var(--ink-2); font-size: 13px; margin-top: 6px; }
+.note { color: var(--ink-2); font-size: 13px; }
+.err { color: var(--crit); font-size: 13px; }
+.team { display: inline-block; padding: 2px 9px; margin: 2px 4px 2px 0; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--ink-2); }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--surface);
+  padding: 8px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; display: flex; gap: 10px; align-items: center; pointer-events: none; }
+.toast.show { opacity: 1; }
+.toast button { font: inherit; font-size: 12px; background: transparent; color: var(--surface); border: 1px solid var(--ink-3); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>os3-router · Agents</h1>
+  <a href="/">&larr; Dashboard</a>
+  <span class="pill" id="live">…</span>
+</header>
+<main>
+  <div id="off" class="card" hidden></div>
+  <div id="err" class="err"></div>
+  <section id="on" hidden>
+    <h2>New agent</h2>
+    <div class="card">
+      <div class="row">
+        <input type="text" id="new-name" placeholder="name" maxlength="40" aria-label="new agent name">
+        <input type="text" id="new-desc" placeholder="what it does (the main rabbit reads this to pick who gets a task)" style="flex:1" maxlength="300" aria-label="new agent description">
+        <button class="btn primary" id="create">Create</button>
+      </div>
+      <details><summary>instructions (optional)</summary><textarea id="new-prompt" placeholder="how this agent works"></textarea></details>
+    </div>
+    <h2>Agents <span class="meta" id="count"></span></h2>
+    <div id="list"></div>
+    <div id="teams-wrap" hidden><h2>Teams (rabbit holes)</h2><div class="card" id="teams"></div></div>
+  </section>
+</main>
+<div class="toast" id="toast"><span id="toast-text"></span></div>
+<script>
+"use strict";
+const api = async (path, opts={}) => {
+  const r = await fetch("/api/" + path, opts);
+  let body = null; try { body = await r.json(); } catch (e) {}
+  if (!r.ok) { const e = new Error((body && body.error) || ("HTTP " + r.status)); e.code = body && body.code; e.status = r.status; throw e; }
+  return body;
+};
+const post = (path, body={}) => api(path, {method:"POST", headers:{"Content-Type":"application/json","X-Codex-OS3":"1"}, body: JSON.stringify(body)});
+const $ = (id) => document.getElementById(id);
+function el(tag, attrs={}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else if (k === "text") n.textContent = v; else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k !== null && k !== undefined) n.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return n;
+}
+let toastTimer = null;
+function toast(text, action) {
+  const t = $("toast"); $("toast-text").textContent = text;
+  t.querySelectorAll("button").forEach(b => b.remove());
+  if (action) t.append(el("button", {text: action.label, onclick: () => { t.classList.remove("show"); t.style.pointerEvents = "none"; action.run(); }}));
+  t.style.pointerEvents = action ? "auto" : "none";
+  t.classList.add("show"); clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.classList.remove("show"); t.style.pointerEvents = "none"; }, action ? 9000 : 3000);
+}
+
+const COLORS = {default:"#8a8983", red:"#d03b3b", orange:"#f07a1a", yellow:"#fab219", green:"#0ca30c", teal:"#14a3a3", blue:"#2a78d6", purple:"#7b4bd6", pink:"#d6489a"};
+const ROLES = [["conversation", "chat"], ["agent", "tasks"]];
+let state = null, rev = null, conns = [], connModels = {}, open = {}, busy = false, stale = false;
+
+// a new list waits while the user is typing in a card, has a card's editor open or an action is under way
+function editing() {
+  const a = document.activeElement;
+  return busy || Object.values(open).some(Boolean) || !!(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.closest("#list"));
+}
+
+async function poll() {
+  try {
+    const r = await api("agents" + (rev ? "?since=" + rev : ""));
+    $("err").textContent = "";
+    if (!r.connected) { showOff(r); return; }
+    $("off").hidden = true; $("on").hidden = false;
+    const t = new Date((r.fetched || Date.now() / 1000) * 1000).toLocaleTimeString();
+    $("live").textContent = "live · " + t; $("live").className = "pill ok";
+    if (r.changed) { state = r; rev = r.rev; if (editing()) stale = true; else render(); }
+  } catch (e) {
+    $("live").textContent = "not updating"; $("live").className = "pill bad";
+    $("err").textContent = e.message;
+  }
+}
+function showOff(r) {
+  $("on").hidden = true; $("off").hidden = false; $("live").textContent = "off"; $("live").className = "pill";
+  $("off").replaceChildren(el("p", {class: "note", text: "The Agents page is off: the router has no OS3 sign-in to manage agents with (server " + (r.backend || "") + ")."}));
+}
+
+function modelLabel(m) {
+  if (!m) return "same as main";
+  const c = conns.find(x => x.id === m.connectionId);
+  return (c ? c.name : m.connectionId) + " · " + m.model + (m.effort ? " · " + m.effort : "");
+}
+function modelSelect(agent, role) {
+  const cur = (agent.models || {})[role] || null;
+  const s = el("select", {"aria-label": role + " model for " + agent.name});
+  s.append(el("option", {value: "", text: "same as main"}));
+  let found = !cur;
+  for (const c of conns) {
+    const g = el("optgroup", {label: c.name});
+    const ms = connModels[c.id] || (c.model ? [{id: c.model, name: c.model}] : []);
+    for (const m of ms) {
+      const sel = !!(cur && cur.connectionId === c.id && cur.model === m.id);
+      if (sel) found = true;
+      g.append(el("option", {value: JSON.stringify({connectionId: c.id, model: m.id}), text: m.name, selected: sel}));
+    }
+    s.append(g);
+  }
+  if (!found) s.append(el("option", {value: JSON.stringify(cur), text: modelLabel(cur), selected: true}));
+  s.addEventListener("change", async () => {
+    const models = Object.assign({}, agent.models || {});
+    if (s.value === "") delete models[role];
+    else {
+      const v = JSON.parse(s.value);
+      models[role] = {connectionId: v.connectionId, model: v.model};
+      if (cur && cur.connectionId === v.connectionId && cur.model === v.model && cur.effort) models[role].effort = cur.effort;
+    }
+    await change(agent, {models: Object.keys(models).length ? models : null}, (role === "agent" ? "tasks" : "chat") + " model is now " + (s.value === "" ? "same as main" : modelLabel(models[role])));
+  });
+  return s;
+}
+
+async function change(agent, changes, done) {
+  busy = true;
+  try {
+    await post("agents/update", {id: agent.id, changes, version: agent.version});
+    toast(agent.name + ": " + done);
+  } catch (e) {
+    toast(e.code === "RABBIT_CHANGED" ? agent.name + " was changed somewhere else; this shows the new version. Try again." : agent.name + ": " + e.message);
+  } finally { busy = false; rev = null; await poll(); render(); }
+}
+
+function closeBox(key) { open[key] = false; render(); }
+function renameRow(agent) {
+  const key = agent.id + ":rename";
+  const inp = el("input", {type: "text", value: agent.name, maxlength: "40", "aria-label": "new name for " + agent.name});
+  const save = async () => { const v = inp.value.trim(); open[key] = false; if (v && v !== agent.name) await change(agent, {name: v}, "renamed to " + v); else render(); };
+  inp.addEventListener("keydown", e => { if (e.key === "Enter") save(); if (e.key === "Escape") closeBox(key); });
+  return el("div", {class: "row"}, inp, el("button", {class: "btn primary", text: "Save", onclick: save}),
+            el("button", {class: "btn", text: "Cancel", onclick: () => closeBox(key)}));
+}
+
+function deleteBox(agent) {
+  const key = agent.id + ":delete";
+  const typed = el("input", {type: "text", placeholder: agent.name, "aria-label": "type the name to confirm"});
+  const go = el("button", {class: "btn danger solid", text: "Delete " + agent.name, disabled: true});
+  typed.addEventListener("input", () => { go.disabled = typed.value.trim() !== agent.name; });
+  go.addEventListener("click", async () => {
+    go.disabled = true; busy = true;
+    try {
+      await post("agents/delete", {id: agent.id, confirm: typed.value});
+      open[key] = false;
+      toast(agent.name + " deleted", {label: "Undo", run: async () => {
+        try { await post("agents/restore", {id: agent.id}); toast(agent.name + " is back"); }
+        catch (e) { toast("could not bring it back: " + e.message); }
+        rev = null; poll();
+      }});
+    } catch (e) { toast("not deleted: " + e.message); }
+    finally { busy = false; rev = null; await poll(); render(); }
+  });
+  return el("div", {class: "confirm"},
+    el("p", {text: "Delete " + agent.name + "? Type its name to confirm. You can undo it right after."}),
+    el("div", {class: "row"}, typed, go, el("button", {class: "btn", text: "Cancel", onclick: () => closeBox(key)})));
+}
+
+function editBox(agent) {
+  const key = agent.id + ":edit";
+  const det = el("details", {open: !!open[key]});
+  det.addEventListener("toggle", () => { open[key] = det.open; if (!det.open && stale) render(); });
+  const desc = el("input", {type: "text", value: agent.description || "", maxlength: "300", style: "width:100%;margin:6px 0", "aria-label": "description of " + agent.name});
+  const ta = el("textarea", {"aria-label": "instructions for " + agent.name}); ta.value = agent.prompt || "";
+  det.append(el("summary", {text: "instructions and description"}), desc, ta,
+    el("div", {class: "row", style: "margin-top:6px"},
+      el("button", {class: "btn primary", text: "Save", onclick: async () => {
+        const ch = {};
+        if (ta.value !== (agent.prompt || "")) ch.prompt = ta.value;
+        if (desc.value !== (agent.description || "")) ch.description = desc.value;
+        if (!Object.keys(ch).length) { toast("nothing changed"); return; }
+        open[key] = false; await change(agent, ch, "instructions saved"); }}),
+      el("button", {class: "btn", text: "Close", onclick: () => closeBox(key)}),
+      el("span", {class: "meta", text: (agent.skills === null || agent.skills === undefined) ? "skills: all" : "skills: " + agent.skills.length})));
+  return det;
+}
+
+function agentCard(agent, isMain) {
+  const card = el("div", {class: "card", "data-id": agent.id});
+  card.append(open[agent.id + ":rename"] ? renameRow(agent) : el("div", {class: "row"},
+    el("span", {class: "dot", style: "background:" + (COLORS[agent.color] || COLORS.default)}),
+    el("span", {class: "name", text: agent.name}),
+    agent.handle ? el("span", {class: "handle", text: "@" + agent.handle}) : null,
+    isMain ? el("span", {class: "meta", text: "main rabbit"}) : null,
+    el("span", {class: "spacer"}),
+    el("button", {class: "btn", text: "Rename", onclick: () => {
+      open[agent.id + ":rename"] = true; render();
+      const i = document.querySelector(`[data-id="${CSS.escape(agent.id)}"] input`); if (i) { i.focus(); i.select(); } }}),
+    isMain ? null : el("button", {class: "btn danger", text: "Delete…", onclick: () => { open[agent.id + ":delete"] = true; render(); }})));
+  if (isMain) {
+    card.append(el("p", {class: "note", text: "The main rabbit's instructions and models are set in OS3 itself (settings, model & billing)."}));
+    return card;
+  }
+  if (agent.description) card.append(el("div", {class: "desc", text: agent.description}));
+  const grid = el("div", {class: "models"});
+  for (const [role, label] of ROLES) grid.append(el("label", {text: label + " model"}), modelSelect(agent, role));
+  card.append(grid, editBox(agent));
+  if (open[agent.id + ":delete"]) card.append(deleteBox(agent));
+  return card;
+}
+
+function render() {
+  if (!state) return;
+  stale = false;
+  const scroll = window.scrollY;
+  $("list").replaceChildren(agentCard(state.defaultRabbit, true), ...state.rabbits.map(a => agentCard(a, false)));
+  $("count").textContent = "· " + (state.rabbits.length + 1);
+  const teams = state.teams || [];
+  $("teams-wrap").hidden = !teams.length;
+  const names = Object.fromEntries([["default", state.defaultRabbit.name], ...state.rabbits.map(r => [r.id, r.name])]);
+  $("teams").replaceChildren(...teams.map(t => el("div", {class: "row", style: "margin:4px 0"},
+    el("span", {class: "name", style: "font-size:14px", text: t.name || t.id}),
+    ...(t.members || []).map(m => el("span", {class: "team", text: names[m] || m})))));
+  window.scrollTo(0, scroll);
+}
+
+async function loadConnections() {
+  try {
+    conns = (await api("agents/connections")).connections || [];
+    await Promise.all(conns.map(async c => {
+      try { connModels[c.id] = (await post("agents/connections/models", {connectionId: c.id})).models; } catch (e) {}
+    }));
+  } catch (e) { conns = []; }
+  if (!editing()) render(); else stale = true;
+}
+
+$("create").addEventListener("click", async () => {
+  const name = $("new-name").value.trim();
+  if (!name) { toast("give the new agent a name"); $("new-name").focus(); return; }
+  $("create").disabled = true;
+  try {
+    const r = await post("agents/create", {name, description: $("new-desc").value, prompt: $("new-prompt").value});
+    $("new-name").value = ""; $("new-desc").value = ""; $("new-prompt").value = "";
+    toast("created " + ((r.agent && r.agent.name) || name));
+  } catch (e) {
+    toast(e.code === "RABBIT_NAME_TAKEN" ? "an agent named " + name + " already exists" : "not created: " + e.message);
+  } finally { $("create").disabled = false; rev = null; poll(); }
+});
+// a list that arrived while the user was typing shows once they leave the field (late enough not to eat a click)
+document.addEventListener("focusout", () => setTimeout(() => { if (stale && !editing()) render(); }, 400));
+
+(async () => { await poll(); if (state) await loadConnections(); setInterval(poll, 2500); })();
+</script>
+</body>
+</html>

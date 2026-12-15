@@ -56,7 +56,7 @@ def summarize(reqs, events):
 def build(task, cfg=None):
     """-> zip bytes for one task."""
     cfg = cfg or config.load()
-    secrets = [cfg.get("api_key", ""), cfg.get("jev_key", "")]
+    secrets = [cfg.get("api_key", ""), cfg.get("jev_key", ""), cfg.get("agents_token", "")]
     reqs = store.q("SELECT * FROM requests WHERE task=? ORDER BY ts", (task,))
     if not reqs:
         raise KeyError(task)
