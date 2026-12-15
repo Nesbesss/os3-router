@@ -513,7 +513,8 @@ $("allow").addEventListener("change", async () => {
   // opened by the bridge from the OS3 tab (it had no Agents page to talk to): say hello to it
   if (new URLSearchParams(location.search).get("bridge") === "1" && window.opener) window.opener.postMessage({os3bridge: 1, type: "hi"}, os3Origin());
   await poll(); if (state) await loadConnections();
-  setInterval(async () => { await poll(); await loadBridge(); if (state && !conns.length && !editing()) loadConnections(); }, 2500);
+  setInterval(poll, 2500);
+  setInterval(async () => { await loadBridge(); if (state && !conns.length && !editing()) loadConnections(); }, 2500);
 })();
 </script>
 </body>
