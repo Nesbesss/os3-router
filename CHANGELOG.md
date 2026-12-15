@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.1 (2026-12-15)
+Built on 0.7.0. Fewer chats start over, new Claude sessions share more from the cache, and a new Agents page. Not released yet: there is no tag or GitHub release, so no router updates to it on its own.
+
+**Chats keep their session (live on our ai-power router since 15 Dec)**
+- **A chat continues when OS3 changes its key.** OS3 rewrites a chat's system message between your turns, and sometimes its first message or the tool list. The router's session key is made from those, so most chat turns started a fresh session in the middle of a conversation and sent the whole conversation again, uncached. A chat or worker step with no session under its key now continues the session whose last reply is its newest answer (by tool-call ids, or a plain answer plus an earlier message both share).
+- **Only a changed text counts in the first message.** OS3 changes fields around a chat's first message that the model never sees, and the whole message (297,000 characters in one chat) went to the session again. Now only a change to its text counts, and a small change in a long first message goes in as just its changed lines, like the system message.
+- **Every fresh start says why.** The request log names the reason a chat or worker step started a new session (new conversation, new key, history rewritten, dropped after a failure, swept idle, busy, other backend, account switch), with sizes and hashes only, never content.
+
+**New Claude sessions share their start (built and tested, not live yet)**
+- **The tool list goes in the system prompt.** A new Claude session now gets the fixed preamble and OS3's tool list as its system prompt instead of in its first message: the same words in the same order, so new sessions read that part from the cache. The text is kept per session and passed unchanged on every resume. Sessions started the old way resume as before, and a tool change in the middle of a session still goes in the change note. Off on Windows and for tool lists over 100 KB. `tools_in_system` set to `false` switches it off.
+
+**Agents page (preview only, not live yet)**
+- **See and change your OS3 agents from the router.** The new page at `/agents` lists your OS3 agents (rabbits) and can create, rename, edit, re-model and delete them, through the same routes the rabbit OS3 desktop app uses. It is drawn in the OS3 look.
+- **Connect via browser.** The page hands out a small bridge script that you run in your own signed-in OS3 tab, by pasting it in the console or from a bookmark. The OS3 tab does the work and passes the agents to the page. The router never sees, stores or asks for your OS3 cookie or sign-in token. A pairing code and an exact-origin check (only `https://os3.rabbit.tech`) keep other sites out. When the page can't reach the OS3 tab, the bridge talks to the router directly. A tab that sends nothing for 20 s counts as closed.
+- **Read-only until you allow changes.** Changes go through only after **Allow changes** is ticked, and that switches off again on every Connect. Deleting an agent asks you to type its name.
+- Pasting a sign-in token is still there as a second way to connect. `agents_demo_url` adds demo data for previews.
+- Tested against a fake OS3 in Chromium and WebKit, not yet against the real OS3.
+
 ## 0.7.0 (2026-12-10)
 Brought up to date with OS3 and Claude Code as they are in December 2026.
 
