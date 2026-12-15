@@ -57,6 +57,7 @@ class ToolsInSystemPrompt(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--append-system-prompt") + 1], "TOOLS TEXT")
             self.assertNotIn("--append-system-prompt", claude_runner.build_cmd({"effort": "low"}, "claude-sonnet-5"))
 
+    @unittest.skipIf(os.name == "nt", "Windows keeps the tools in the prompt; covered by test_stays_in_the_prompt_where_the_flag_cannot_carry_it")
     def test_fresh_session_then_resume_keeps_the_same_system_text(self):
         msgs = [SYSM, {"role": "user", "content": "fresh then resume"}]
         _, reply = self.turn(msgs, thread="CL-1")
@@ -82,6 +83,7 @@ class ToolsInSystemPrompt(unittest.TestCase):
         self.assertNotIn("Application tools:", self.seen[1]["prompt"])
         sessions.done(t2.task, None, [], False)
 
+    @unittest.skipIf(os.name == "nt", "Windows keeps the tools in the prompt; covered by test_stays_in_the_prompt_where_the_flag_cannot_carry_it")
     def test_tool_change_mid_session_never_reaches_the_flag(self):
         msgs = [SYSM, {"role": "user", "content": "tools change later"}]
         t1, reply = self.turn(msgs, thread="CL-2")
