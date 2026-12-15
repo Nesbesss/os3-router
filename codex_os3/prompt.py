@@ -239,6 +239,12 @@ IMAGE_GUIDE = (
     "the format the tool describes) and say in your final answer what you made.")
 
 
+def tool_line(t):
+    """How one application tool is listed in a prompt."""
+    f = t.get("function", t)
+    return f"- {f.get('name')}: {f.get('description','')}\n  parameters: {json.dumps(f.get('parameters', {}))}"
+
+
 def flatten(messages, tools, images=None, header=True, all_messages=None, own_images=False):
     """Fold the conversation into one prompt. With header=False only `messages` (the new
     ones since a resumed session's last turn) are rendered; codex already has the rest."""
@@ -252,11 +258,7 @@ def flatten(messages, tools, images=None, header=True, all_messages=None, own_im
             "user to do it manually \u2014 if a listed tool covers the request, call it. "
             "Adopt any persona given in the system message."
         )
-        lines = []
-        for t in tools:
-            f = t.get("function", t)
-            lines.append(f"- {f.get('name')}: {f.get('description','')}\n"
-                         f"  parameters: {json.dumps(f.get('parameters', {}))}")
+        lines = [tool_line(t) for t in tools]
         if any(t.get("function", t).get("name", "").startswith("dummy_system") for t in tools):
             out.append(BROWSER_GUIDE)
         if own_images:

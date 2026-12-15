@@ -24,6 +24,12 @@ CREATE TABLE IF NOT EXISTS sessions (key TEXT PRIMARY KEY, thread TEXT, hashes T
 -- while old and new workers overlap during an update, and after a rollback)
 CREATE TABLE IF NOT EXISTS session_anchor (key TEXT PRIMARY KEY, anchor TEXT);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
+-- what a session was started with, to tell it what changed when a conversation continues under a new key: hashes of
+-- the system message, the first message and each tool, plus the system message's text (the session's own transcript
+-- holds the same text; it is deleted with the session)
+CREATE TABLE IF NOT EXISTS session_meta (key TEXT PRIMARY KEY, meta TEXT, sys TEXT);
+-- why a session ended (failed call, idle sweep), so the next fresh start under that key can say why
+CREATE TABLE IF NOT EXISTS session_gone (key TEXT PRIMARY KEY, why TEXT, ts REAL);
 """
 
 _local = threading.local()
@@ -154,9 +160,27 @@ def session_put(key, thread, hashes, anchor=None):
         _w("DELETE FROM session_anchor WHERE key=?", (key,))
 
 
-def session_drop(key):
+def session_drop(key, why=None):
     _w("DELETE FROM sessions WHERE key=?", (key,))
     _w("DELETE FROM session_anchor WHERE key=?", (key,))
+    _w("DELETE FROM session_meta WHERE key=?", (key,))
+    if why:
+        _w("INSERT OR REPLACE INTO session_gone VALUES(?,?,?)", (key, why, time.time()))
+
+
+def session_gone(key):
+    r = q("SELECT why FROM session_gone WHERE key=?", (key,))
+    return r[0]["why"] if r else None
+
+
+def session_meta_put(key, meta, sys):
+    _w("INSERT OR REPLACE INTO session_meta VALUES(?,?,?)", (key, json.dumps(meta), sys))
+
+
+def sessions_anchored():
+    """Every session with a stored last reply and what it was started with, most recently used first."""
+    return q("SELECT s.key, s.thread, s.hashes, s.used, a.anchor, m.meta, m.sys FROM sessions s "
+             "JOIN session_anchor a ON a.key = s.key LEFT JOIN session_meta m ON m.key = s.key ORDER BY s.used DESC")
 
 
 def sessions_stale(ttl):
@@ -179,3 +203,5 @@ def prune(days):
     for t in ("requests", "limits", "events"):
         _w(f"DELETE FROM {t} WHERE ts < ?", (cut,))
     _w("DELETE FROM session_anchor WHERE key NOT IN (SELECT key FROM sessions)")  # (an older version drops sessions only)
+    _w("DELETE FROM session_meta WHERE key NOT IN (SELECT key FROM sessions)")
+    _w("DELETE FROM session_gone WHERE ts < ?", (time.time() - 86400,))

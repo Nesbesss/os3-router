@@ -148,6 +148,8 @@ class Turn:
         imgs = P.Images(src, self.cfg["max_images"])
         p = (P.flatten(self.msgs, self.tools, imgs, own_images=self.own_images()) if full else
              P.flatten(delta, self.tools, imgs, header=False, all_messages=self.msgs, own_images=self.own_images()))
+        if not full and self.note:  # a continued session whose instructions changed: the changes come first
+            p = self.note + "\n\n" + p
         if self.forced:
             p += P.FORCE_NUDGE.format(which="any tool" if self.forced == "*" else f"call `{self.forced}`")
         streak = P.observe_streak(self.msgs) if self.tools else 0
@@ -164,6 +166,8 @@ class Turn:
         return imgs, p
 
     account = None  # which Codex account serves this request (accounts.MAIN, "2", ...)
+    note = None  # what changed in a continued session's instructions (sessions.changes)
+    keep_meta = None  # the tools of a chat or worker step, whose session may be continued under a new key
     tools = ()
     stream_sink = None  # set by the server for a streamed request: receives answer text as it's written
     streamed = ""
@@ -282,9 +286,16 @@ class Turn:
     def run(self):
         """-> (message dict, finish_reason)."""
         tools = self.tools
-        self.tracked, thread, delta = (sessions.plan(self.task, self.msgs)
+        self.keep_meta = tools if self.role in ("chat", "worker") else None  # (background calls stay as they were)
+        self.tracked, thread, delta = (sessions.plan(self.task, self.msgs, self.keep_meta)
                                        if tools and self.msgs else (False, None, None))
-        via = sessions.VIA.pop(self.task, None) if self.task else None  # continued by finding our own last reply
+        via, why = None, {}
+        if self.tracked:  # (an untracked parallel retry must not take what plan() left for the tracked request)
+            via = sessions.VIA.pop(self.task, None)  # continued by finding our own last reply
+            self.note = sessions.NOTE.pop(self.task, None)  # what changed in its instructions since then
+            why = sessions.WHY.pop(self.task, None) or {}
+        elif tools and self.msgs:
+            why = {"reason": "standalone_busy"}
         images, prompt = self.build(full=not thread, delta=delta)
         if not prompt:
             if self.tracked:
@@ -292,7 +303,7 @@ class Turn:
             raise EngineError("no messages")
         if thread and (accounts.owner(thread) if self.backend == "claude" else sessions.is_claude(thread)):  # a thread of the other backend
             self.ev("thread_dropped", f"the task's thread belongs to the other backend: {self.backend} starts fresh")
-            thread = None
+            thread, why = None, {"reason": "other_backend"}
             images, prompt = self.build(full=True)
         if self.backend == "codex":  # which account: the thread's own while it has room
             holder = accounts.owner(thread) if thread else None
@@ -300,12 +311,14 @@ class Turn:
             if thread and holder and holder != self.account:
                 self.ev("account_switch", f"account {holder} can't take this request now (nearly out, or its plan lacks the model): "
                         f"continuing on account {self.account} (fresh)")
-                thread = None
+                thread, why = None, {"reason": "account_switch"}
                 images, prompt = self.build(full=True)
             sub = self.plan_model()  # a model this account's plan refused earlier
             if sub:
                 self.model = sub
-        mode = "fresh" if not thread else "resume·anchor" if via else "resume"
+        mode = "fresh" if not thread else "resume·rekey" if via == "rekey" else "resume·anchor" if via else "resume"
+        if self.keep_meta is not None and self.msgs and (not thread or via == "rekey"):
+            self.note_start(thread, why)
         ok, status = False, "error"
         try:
             try:
@@ -379,11 +392,23 @@ class Turn:
             raise EngineError(str(e)) from e
         finally:
             if self.tracked:  # success stores the thread; failure drops it (next turn starts fresh)
-                sessions.done(self.task, self.tid, self.msgs, ok, getattr(self, "_reply", None) if ok else None)
+                sessions.done(self.task, self.tid, self.msgs, ok, getattr(self, "_reply", None) if ok else None, self.keep_meta)
             if status != "error":
                 store.request_end(self.rid, status=status, mode=mode + ("·fallback" if self.fell_back and mode != "fallback" else ""),
                                   imgs=len(images.files), model=self.model, first_ts=self.first_out, **self._result_fields())
             self.capture(prompt, getattr(self, "_raw", None))
+
+    def note_start(self, thread, why):
+        """Why a chat or worker step starts fresh, or which session it continued under a new key: reasons, sizes and
+        hashes only, never message content."""
+        sys_text = sessions.sys_text(self.msgs)
+        data = dict(why, role=self.role, msgs=len(self.msgs), sys_chars=len(sys_text), sys=sessions.h(sys_text)[:8],
+                    first=sessions.h(self.msgs[1])[:8] if len(self.msgs) > 1 else None, tools=len(self.tools))
+        if thread:
+            self.ev("session_rekey", f"continued {why.get('from')} under a new key ({why.get('was')}), "
+                    f"{why.get('new_messages')} new messages", data=data)
+        else:
+            self.ev("fresh_reason", f"{why.get('reason', 'unknown')}: {len(self.msgs)} messages", data=data)
 
     def corrections(self, raw, prompt, images):
         # Sent text is committed: another model call can stall its stream and

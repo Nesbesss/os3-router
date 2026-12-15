@@ -264,6 +264,158 @@ class ContinueByLastReply(unittest.TestCase):
         sessions.done(t2.task, None, [], False)
 
 
+class ContinueUnderNewKey(unittest.TestCase):
+    """The shapes in the request log (15 Dec 2026): OS3 rewrites a chat's system message between the user's turns (and
+    sometimes the first message or the tool list), so the session key changes mid-conversation and every turn started
+    fresh. The session is found again by our own last reply, and told word for word what changed."""
+    rules = [f"rule {i}: keep it short" for i in range(40)]
+    sysm = staticmethod(lambda t: {"role": "system", "content": "\n".join(ContinueUnderNewKey.rules + [f"Current time: {t}"])})
+    snap = staticmethod(lambda t: {"role": "user", "content": f"<supplementary-context>{t}</supplementary-context>"})
+    call = {"role": "assistant", "content": None, "tool_calls": [{"id": "call_rekey1", "type": "function",
+                                                                  "function": {"name": "shell", "arguments": "{}"}}]}
+    state = staticmethod(lambda n: [{"role": "assistant", "content": None, "tool_calls": [{"id": f"os3_{n}", "type": "function", "function": {"name": "node_states", "arguments": "{}"}}]},
+                                    {"role": "tool", "tool_call_id": f"os3_{n}", "content": f"<node-states>{n}</node-states>"}])
+
+    def start(self, msgs, thread, reply, tools=TOOLS):
+        k = sessions.key(msgs, tools)
+        self.assertEqual(sessions.plan(k, msgs, tools), (True, None, None))
+        sessions.done(k, thread, msgs, True, reply, tools)
+        return k
+
+    def test_chat_continues_when_os3_rewrites_its_system_message(self):
+        first = {"role": "user", "content": "what is on my calendar?"}
+        answer = {"role": "assistant", "content": "You have two meetings today, at 10:00 and at 14:00."}
+        k1 = self.start([self.sysm("10:00"), first, self.snap(1)], "C-sys", answer)
+        m2 = [self.sysm("10:05"), first, {"role": "user", "content": "(snapshot stripped)"}, answer,
+              {"role": "user", "content": "and tomorrow?"}, self.snap(2)]
+        k2 = sessions.key(m2, TOOLS)
+        self.assertNotEqual(k1, k2)
+        tracked, th, delta = sessions.plan(k2, m2, TOOLS)
+        self.assertEqual((tracked, th, sessions.VIA.get(k2)), (True, "C-sys", "rekey"))
+        self.assertEqual(delta, m2[3:])                                     # every new message, untouched
+        note = sessions.NOTE[k2]
+        self.assertIn("- Current time: 10:00\n+ Current time: 10:05", note)  # the changed line, word for word
+        self.assertNotIn("rule 3", note)                                    # unchanged lines are not sent again
+        self.assertEqual(sessions.WHY[k2]["was"], "new_key")
+        self.assertTrue(sessions.WHY[k2]["sys_changed"])
+        sessions.done(k2, "C-sys", m2, True, {"role": "assistant", "content": "Tomorrow is free."}, TOOLS)
+        self.assertIsNone(store.session_get(k1))                            # the session moved to the new key
+        self.assertEqual(store.session_get(k2)["thread"], "C-sys")
+        sessions.done(k2, None, m2, False)
+
+    def test_a_large_system_change_is_sent_in_full(self):
+        first = {"role": "user", "content": "hello there"}
+        answer = {"role": "assistant", "content": "Hello! What can I do?"}
+        self.start([{"role": "system", "content": "old a\nold b"}, first, self.snap(1)], "C-big", answer)
+        m2 = [{"role": "system", "content": "new x\nnew y"}, first, answer, {"role": "user", "content": "hm"}]
+        k2 = sessions.key(m2, TOOLS)
+        self.assertEqual(sessions.plan(k2, m2, TOOLS)[1], "C-big")
+        self.assertEqual(sessions.NOTE[k2], sessions.SYS_REPLACED + "\nnew x\nnew y")
+        sessions.done(k2, None, m2, False)
+
+    def test_worker_continues_when_system_and_first_message_change(self):
+        task = {"role": "user", "content": "<task>rename the files</task>"}
+        self.start([self.sysm("09:00"), task] + self.state(1), "W-rekey", self.call)
+        task2 = {"role": "user", "content": "<task>rename the files</task>\n<amendment>only the PDFs</amendment>"}
+        result = {"role": "tool", "tool_call_id": "call_rekey1", "content": "ok"}
+        m2 = [self.sysm("09:01"), task2, self.call, result] + self.state(2)
+        k2 = sessions.key(m2, TOOLS)
+        tracked, th, delta = sessions.plan(k2, m2, TOOLS)
+        self.assertEqual((th, delta), ("W-rekey", [self.call, result] + self.state(2)))
+        note = sessions.NOTE[k2]
+        self.assertIn(sessions.FIRST_CHANGED + "\n[user]\n" + task2["content"], note)  # the amended task, in full
+        self.assertIn("+ Current time: 09:01", note)
+        sessions.done(k2, None, m2, False)
+
+    def test_a_changed_tool_list_is_passed_on(self):
+        first = {"role": "user", "content": "check the disk"}
+        self.start([self.sysm("08:00"), first], "W-tools", self.call)
+        new_tool = {"type": "function", "function": {"name": "disk_usage", "description": "Report disk use.", "parameters": {}}}
+        tools2 = TOOLS[1:] + [new_tool]
+        m2 = [self.sysm("08:00"), first, self.call, {"role": "tool", "tool_call_id": "call_rekey1", "content": "ok"}]
+        k2 = sessions.key(m2, tools2)
+        self.assertEqual(sessions.plan(k2, m2, tools2)[1], "W-tools")
+        note = sessions.NOTE[k2]
+        self.assertIn(P.tool_line(new_tool), note)
+        self.assertIn(sessions.TOOLS_GONE.format(names=TOOLS[0]["function"]["name"]), note)
+        self.assertNotIn("system message", note)
+        sessions.done(k2, None, m2, False)
+
+    def test_another_chat_with_the_same_short_answer_is_not_continued(self):
+        done = {"role": "assistant", "content": "Done."}
+        self.start([self.sysm("07:00"), {"role": "user", "content": "turn the lights off"}, self.snap(1)], "C-a", done)
+        other = [self.sysm("07:01"), {"role": "user", "content": "water the plants"}, done, {"role": "user", "content": "thanks"}]
+        k2 = sessions.key(other, TOOLS)
+        self.assertIsNone(sessions.plan(k2, other, TOOLS)[1])
+        self.assertEqual(sessions.WHY[k2], {"reason": "new_key", "rescue": "text_reply_without_shared_history"})
+        sessions.done(k2, None, other, False)
+
+    def test_not_continued_when_nothing_follows_or_the_old_session_is_busy(self):
+        first = {"role": "user", "content": "busy check"}
+        m1 = [self.sysm("06:00"), first]
+        k1 = self.start(m1, "W-busy", self.call)
+        last = [self.sysm("06:01"), first, self.call]                         # our reply is the last message
+        k2 = sessions.key(last, TOOLS)
+        self.assertIsNone(sessions.plan(k2, last, TOOLS)[1])
+        self.assertEqual(sessions.WHY[k2]["rescue"], "no_answer_to_follow")
+        sessions.done(k2, None, last, False)
+        sessions.plan(k1, m1 + [{"role": "user", "content": "x"}], TOOLS)  # the old key is running right now
+        m2 = last + [{"role": "tool", "tool_call_id": "call_rekey1", "content": "ok"}]
+        k3 = sessions.key(m2, TOOLS)
+        self.assertIsNone(sessions.plan(k3, m2, TOOLS)[1])
+        self.assertEqual(sessions.WHY[k3]["rescue"], "its_session_is_busy")
+        sessions.done(k3, None, m2, False)
+        sessions.done(k1, None, m1, False)
+
+    def test_why_a_step_starts_fresh(self):
+        m = [self.sysm("05:00"), {"role": "user", "content": "reasons"}]
+        k = sessions.key(m, TOOLS)
+        sessions.plan(k, m, TOOLS)
+        self.assertEqual(sessions.WHY[k]["reason"], "new_conversation")
+        sessions.done(k, None, m, False)                                   # a failed call drops the session
+        sessions.plan(k, m, TOOLS)
+        self.assertEqual(sessions.WHY[k]["reason"], "dropped_after_failure")
+        sessions.done(k, "T-idle", m, True, self.call, TOOLS)
+        with mock.patch.object(sessions, "TTL", -1):
+            sessions.sweep()
+        sessions.plan(k, m, TOOLS)
+        self.assertEqual(sessions.WHY[k]["reason"], "swept_idle")
+        sessions.done(k, "T-idle", m + [{"role": "assistant", "content": "first"}, {"role": "user", "content": "more"}], True, self.call, TOOLS)
+        rewritten = m + [{"role": "assistant", "content": "first, edited"}, {"role": "assistant", "content": "someone else"}, self.snap(1)]
+        sessions.plan(k, rewritten, TOOLS)
+        self.assertEqual(sessions.WHY[k]["reason"], "history_rewritten")
+        sessions.done(k, None, rewritten, False)
+
+    def test_engine_continues_tells_what_changed_and_logs_no_content(self):
+        from codex_os3 import codex_runner, config, engine
+        prompts, resumes = [], []
+
+        def run(cfg, prompt, model, schema, alive, images, resume, keep, **kw):
+            prompts.append(prompt)
+            resumes.append(resume)
+            return '{"kind":"tool_call","content":"","calls":[{"tool":"create_task","arguments_json":"{}"}]}', {}, "T-rekey", None
+        tools = [{"type": "function", "function": {"name": "create_task", "parameters": {}}}]
+        cfg = dict(config.load(), engine="exec", role_routing=False)
+        first = {"role": "user", "content": "SECRET-WORDS engine rekey test"}
+        with mock.patch.object(codex_runner, "run", side_effect=run):
+            t1 = engine.Turn(cfg, {"model": "gpt-6-luna", "messages": [self.sysm("04:00"), first, self.snap(1)], "tools": tools}, lambda: True)
+            reply, _ = t1.run()
+            t2 = engine.Turn(cfg, {"model": "gpt-6-luna", "tools": tools, "messages": [self.sysm("04:02"), first, reply,
+                             {"role": "tool", "tool_call_id": reply["tool_calls"][0]["id"], "content": "ok"}, self.snap(2)]}, lambda: True)
+            t2.run()
+        if t1.role not in ("chat", "worker"):
+            self.skipTest(f"classified as {t1.role}")
+        self.assertNotEqual(t1.task, t2.task)
+        self.assertEqual(resumes, [None, "T-rekey"])
+        self.assertTrue(prompts[1].startswith(sessions.SYS_CHANGED + "\n- Current time: 04:00\n+ Current time: 04:02\n\n"))
+        self.assertIn("[tool result: create_task]\nok", prompts[1])
+        self.assertEqual(store.q("SELECT mode FROM requests WHERE id=?", (t2.rid,))[0]["mode"], "resume·rekey")
+        evs = store.q("SELECT kind, msg, data FROM events WHERE task IN (?, ?) AND kind IN ('fresh_reason', 'session_rekey')", (t1.task, t2.task))
+        self.assertEqual([e["kind"] for e in evs], ["fresh_reason", "session_rekey"])
+        self.assertFalse(any("SECRET" in (e["msg"] + (e["data"] or "")) or "Current time" in (e["data"] or "") for e in evs))
+        sessions.done(t2.task, None, [], False)
+
+
 class Roles(unittest.TestCase):
     def body(self, tools, system="You are an assistant."):
         return {"tools": [{"type": "function", "function": {"name": n}} for n in tools],
