@@ -205,6 +205,35 @@ class ContinueByLastReply(unittest.TestCase):
             self.assertIsNone(sessions.plan(k, m2)[1], label)
             sessions.done(k, None, m2, False)
 
+    def test_a_worker_step_continues_past_the_state_message_os3_appends(self):
+        """OS3's workers end every request with an assistant "call" of their own (id os3_…) and its result, the state of
+        the user's computers, and swap that pair for a new one in the next request."""
+        state = lambda n: [{"role": "assistant", "content": None, "tool_calls": [{"id": f"os3_{n}", "type": "function", "function": {"name": "node_states", "arguments": "{}"}}]},
+                           {"role": "tool", "tool_call_id": f"os3_{n}", "content": f"<node-states>{n}</node-states>"}]
+        base = [self.sysm, self.first]
+        k = sessions.key(base, TOOLS)
+        m1 = base + state(1)
+        self.assertEqual(sessions.plan(k, m1), (True, None, None))
+        sessions.done(k, "W1", m1, True, self.call)                     # we answered with a tool call
+        result = {"role": "tool", "tool_call_id": "call_abc123", "content": "done"}
+        m2 = base + [self.call, result] + state(2)
+        tracked, th, delta = sessions.plan(k, m2)
+        self.assertEqual((th, sessions.VIA.pop(k, None)), ("W1", "anchor"))
+        self.assertEqual(delta, [self.call, result] + state(2))          # our call, its result and the new state: nothing older
+        second = dict(self.call, tool_calls=[{"id": "call_def456", "type": "function", "function": {"name": "shell", "arguments": "{}"}}])
+        sessions.done(k, "W1", m2, True, second)
+        m3 = base + [self.call, result, second, {"role": "tool", "tool_call_id": "call_def456", "content": "ok"}] + state(3)
+        tracked, th, delta = sessions.plan(k, m3)
+        self.assertEqual((th, len(delta)), ("W1", 4))
+        sessions.done(k, None, m3, False)
+        # an answer that isn't ours after our reply still means: not continued
+        k2, base2 = self.stored(self.call)
+        other = base2 + [self.call, result, {"role": "assistant", "content": "someone else"}] + state(4)
+        self.assertIsNone(sessions.plan(k2, other)[1])
+        sessions.done(k2, None, other, False)
+        self.assertFalse(sessions.os3_own({"role": "assistant", "content": "words", "tool_calls": state(1)[0]["tool_calls"]}))
+        self.assertFalse(sessions.os3_own(self.call))
+
     def test_no_reply_stored_means_no_guessing(self):
         k, base = self.stored(None)
         m2 = base + [{"role": "assistant", "content": "changed"}, self.call, {"role": "tool", "tool_call_id": "call_abc123", "content": "done"}]
