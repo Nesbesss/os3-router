@@ -327,6 +327,27 @@ class ContinueUnderNewKey(unittest.TestCase):
         self.assertIn("+ Current time: 09:01", note)
         sessions.done(k2, None, m2, False)
 
+    def test_first_message_by_its_text(self):
+        """Seen live: the first message changed as a whole but not its text (nothing to tell), or one line of a long one."""
+        doc = "\n".join(f"line {i} of the attached report" for i in range(200))
+        first = {"role": "user", "content": [{"type": "text", "text": doc}]}
+        answer = {"role": "assistant", "content": "The report covers two hundred lines of findings."}
+        self.start([self.sysm("03:00"), first, self.snap(1)], "C-first", answer, TOOLS[:1])
+        same = dict(first, name="user-1")                                     # a field the model never sees
+        m2 = [self.sysm("03:00"), same, answer, {"role": "user", "content": "and?"}]
+        k2 = sessions.key(m2, TOOLS[:1])
+        self.assertEqual(sessions.plan(k2, m2, TOOLS[:1])[1], "C-first")
+        self.assertNotIn(k2, sessions.NOTE)
+        self.assertFalse(sessions.WHY[k2]["first_changed"])
+        sessions.done(k2, "C-first", m2, True, {"role": "assistant", "content": "That is all of it."}, TOOLS[:1])
+        edited = {"role": "user", "content": [{"type": "text", "text": doc.replace("line 7 of", "line 7 (corrected) of")}]}
+        m3 = [self.sysm("03:00"), edited, answer, {"role": "user", "content": "and?"},
+              {"role": "assistant", "content": "That is all of it."}, {"role": "user", "content": "sure?"}]
+        k3 = sessions.key(m3, TOOLS[:1])
+        self.assertEqual(sessions.plan(k3, m3, TOOLS[:1])[1], "C-first")
+        self.assertEqual(sessions.NOTE[k3], sessions.FIRST_LINES + "\n- line 7 of the attached report\n+ line 7 (corrected) of the attached report")
+        sessions.done(k3, None, m3, False)
+
     def test_a_changed_tool_list_is_passed_on(self):
         first = {"role": "user", "content": "check the disk"}
         self.start([self.sysm("08:00"), first], "W-tools", self.call)

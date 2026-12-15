@@ -121,7 +121,7 @@ def plan(k, messages, tools=None):
             if note:
                 NOTE[k] = note
             WHY[k] = {"was": reason, "from": row["key"], "sys_changed": now["sys"] != meta.get("sys"),
-                      "first_changed": now["task"] != meta.get("task"), "tools_changed": now["tools"] != meta.get("tools"),
+                      "first_changed": _first_changed(meta, now), "tools_changed": now["tools"] != meta.get("tools"),
                       "note_chars": len(note or ""), "new_messages": len(messages) - a}
             return True, row["thread"], messages[a:]
     WHY[k] = {"reason": reason, "rescue": why_not}
@@ -138,10 +138,22 @@ def sys_text(messages):
     return "\n\n".join(text_of(m.get("content")) for m in messages if m.get("role") in ("system", "developer"))
 
 
+def first_text(messages):
+    from .prompt import text_of
+    return text_of(messages[1].get("content")) if len(messages) > 1 else None
+
+
 def meta_of(messages, tools):
     """What a session starts from, as hashes: the system message, the first message, each tool by name."""
     return {"sys": h(sys_text(messages)), "task": h(messages[1]) if len(messages) > 1 else None,
+            "first": h(first_text(messages)),
             "tools": {t.get("function", t).get("name", ""): h(t.get("function", t)) for t in tools}}
+
+
+def _first_changed(meta, now):
+    """By its text: OS3 also changes fields around it that the model never sees. (A session recorded before the text
+    was: by the whole message.)"""
+    return now["first"] != meta["first"] if "first" in meta else now["task"] != meta.get("task")
 
 
 def _has_image(m):
@@ -153,6 +165,8 @@ SYS_CHANGED = ("The application's system message changed since your last reply. 
                "lines marked \"+ \" are new or replace them; every other line is unchanged:")
 SYS_REPLACED = "The application's system message changed since your last reply. It now reads, in full, and replaces the earlier one:"
 FIRST_CHANGED = "The conversation's first message changed since your last reply. It now reads:"
+FIRST_LINES = ("The conversation's first message changed since your last reply. Lines marked \"- \" no longer apply; "
+               "lines marked \"+ \" are new or replace them; every other line is unchanged:")
 TOOLS_CHANGED = "The application's tool list changed since your last reply. New or changed tools:"
 TOOLS_GONE = "These tools are no longer available: {names}."
 
@@ -161,19 +175,13 @@ def changes(meta, old_sys, messages, tools):
     """What a continued session must be told so that it works from the same instructions a fresh start would get:
     the changed lines of the system message (all of it when the change is large or the old text is unknown), a changed
     first message, new or changed tools and removed ones. Changed text is passed on word for word. None: no change."""
-    from .prompt import text_of, tool_line
+    from .prompt import tool_line
     out, now = [], meta_of(messages, tools)
     if now["sys"] != meta.get("sys"):
-        new, text = sys_text(messages), None
-        if old_sys is not None and h(old_sys) == meta.get("sys"):
-            a, b, diff = old_sys.split("\n"), new.split("\n"), []
-            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-                if tag != "equal":
-                    diff += ["- " + x for x in a[i1:i2]] + ["+ " + x for x in b[j1:j2]]
-            text = "\n".join(diff)
-        out.append(SYS_CHANGED + "\n" + text if text is not None and len(text) < len(new) // 2 else SYS_REPLACED + "\n" + new)
-    if len(messages) > 1 and now["task"] != meta.get("task") and messages[1].get("role") not in ("system", "developer"):
-        out.append(FIRST_CHANGED + f"\n[{messages[1].get('role', 'user')}]\n" + text_of(messages[1].get("content")))
+        out.append(_changed_text(old_sys, meta.get("sys"), sys_text(messages), SYS_CHANGED, SYS_REPLACED))
+    if len(messages) > 1 and _first_changed(meta, now) and messages[1].get("role") not in ("system", "developer"):
+        out.append(_changed_text(meta.get("first_text"), meta.get("first"), first_text(messages), FIRST_LINES,
+                                 FIRST_CHANGED + f"\n[{messages[1].get('role', 'user')}]"))
     old_tools = meta.get("tools") or {}
     changed = [t for t in tools if old_tools.get(t.get("function", t).get("name", "")) != h(t.get("function", t))]
     gone = sorted(n for n in old_tools if n not in now["tools"])
@@ -182,6 +190,18 @@ def changes(meta, old_sys, messages, tools):
     if gone:
         out.append(TOOLS_GONE.format(names=", ".join(gone)))
     return "\n\n".join(out) or None
+
+
+def _changed_text(old, old_hash, new, lines_label, full_label):
+    """A changed text as its changed lines when the old text is known and the change is small, else in full."""
+    text = None
+    if old is not None and h(old) == old_hash:
+        a, b, diff = old.split("\n"), new.split("\n"), []
+        for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            if tag != "equal":
+                diff += ["- " + x for x in a[i1:i2]] + ["+ " + x for x in b[j1:j2]]
+        text = "\n".join(diff)
+    return lines_label + "\n" + text if text is not None and len(text) < len(new) // 2 else full_label + "\n" + new
 
 
 def _newest_answer(messages):
@@ -248,7 +268,7 @@ def done(k, thread, messages, ok, reply=None, tools=None):
             hashes[-1] = "u:" + hashes[-1]
         store.session_put(k, thread, hashes, anchor_of(reply))
         if tools is not None:
-            store.session_meta_put(k, meta_of(messages, tools), sys_text(messages))
+            store.session_meta_put(k, dict(meta_of(messages, tools), first_text=first_text(messages)), sys_text(messages))
         if old and old != k:
             store.session_drop(old)  # the conversation goes on under its new key (its transcript stays)
     elif not ok:
