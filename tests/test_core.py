@@ -332,16 +332,17 @@ class ContinueUnderNewKey(unittest.TestCase):
         doc = "\n".join(f"line {i} of the attached report" for i in range(200))
         first = {"role": "user", "content": [{"type": "text", "text": doc}]}
         answer = {"role": "assistant", "content": "The report covers two hundred lines of findings."}
-        self.start([self.sysm("03:00"), first, self.snap(1)], "C-first", answer, TOOLS[:1])
+        q = {"role": "user", "content": "what does it cover?"}                    # (a plain answer also needs a shared message)
+        self.start([self.sysm("03:00"), first, q], "C-first", answer, TOOLS[:1])
         same = dict(first, name="user-1")                                     # a field the model never sees
-        m2 = [self.sysm("03:00"), same, answer, {"role": "user", "content": "and?"}]
+        m2 = [self.sysm("03:00"), same, q, answer, {"role": "user", "content": "and?"}]
         k2 = sessions.key(m2, TOOLS[:1])
         self.assertEqual(sessions.plan(k2, m2, TOOLS[:1])[1], "C-first")
         self.assertNotIn(k2, sessions.NOTE)
         self.assertFalse(sessions.WHY[k2]["first_changed"])
         sessions.done(k2, "C-first", m2, True, {"role": "assistant", "content": "That is all of it."}, TOOLS[:1])
         edited = {"role": "user", "content": [{"type": "text", "text": doc.replace("line 7 of", "line 7 (corrected) of")}]}
-        m3 = [self.sysm("03:00"), edited, answer, {"role": "user", "content": "and?"},
+        m3 = [self.sysm("03:00"), edited, q, answer, {"role": "user", "content": "and?"},
               {"role": "assistant", "content": "That is all of it."}, {"role": "user", "content": "sure?"}]
         k3 = sessions.key(m3, TOOLS[:1])
         self.assertEqual(sessions.plan(k3, m3, TOOLS[:1])[1], "C-first")
