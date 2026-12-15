@@ -46,16 +46,25 @@ def anchor_of(reply):
     return {"text": h(text)} if text else None
 
 
+def os3_own(m):
+    """An assistant message OS3 wrote itself, not a model: a tool call with an `os3_…` id and no words. OS3's workers
+    end every request with one (and its "result", the current state of the user's computers) and replace it in
+    the next request."""
+    calls = m.get("tool_calls") or []
+    return bool(calls) and all(str(c.get("id") or "").startswith("os3_") for c in calls) and not _text(m.get("content"))
+
+
 def find_anchor(messages, anchor):
-    """Index of the newest assistant message if it is our last reply, else None. Everything before it is what the
+    """Index of the newest answer a model gave if it is our last reply, else None. Everything before it is what the
     session already holds, whatever OS3 has since done to those older messages (shortened a result, dropped an
     image, changed its context notes): the only thing that has to be true is that our own answer is still the
-    newest one, followed by something new."""
+    newest one, followed by something new. Assistant messages OS3 wrote itself (see os3_own) don't count as
+    answers: with them, no worker step ever found its session again, and every step sent the whole task anew."""
     if not anchor:
         return None
     for i in range(len(messages) - 1, 1, -1):  # 0 and 1 are the system prompt and the task: the key already covers them
         m = messages[i]
-        if m.get("role") != "assistant":
+        if m.get("role") != "assistant" or os3_own(m):
             continue
         if "ids" in anchor:
             have = {c.get("id") for c in m.get("tool_calls") or []}
@@ -113,8 +122,8 @@ def done(k, thread, messages, ok, reply=None):
 
 def rollout_files(thread):
     """A session's transcript files: codex rollouts or Claude Code session logs."""
-    from . import accounts  # every Codex account keeps its own sessions
-    claude = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
+    from . import accounts, roles  # every Codex account keeps its own sessions; Claude Code: the chosen profile's
+    claude = roles.claude_home()
     return ([f for a in accounts.all_accounts() for f in
              glob.glob(os.path.join(accounts.home(a), "sessions", "**", f"rollout-*{thread}.jsonl"), recursive=True)]
             + glob.glob(os.path.join(claude, "projects", "*", f"{thread}.jsonl")))
@@ -123,8 +132,8 @@ def rollout_files(thread):
 def is_claude(thread):
     """True when this thread is a Claude Code session (not a Codex thread): a task that moved from one backend
     to the other (fallback, a changed model) must start fresh, not `resume` an id the other CLI doesn't know."""
-    claude = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
-    return bool(glob.glob(os.path.join(claude, "projects", "*", f"{thread}.jsonl")))
+    from . import roles
+    return bool(glob.glob(os.path.join(roles.claude_home(), "projects", "*", f"{thread}.jsonl")))
 
 
 def sweep():

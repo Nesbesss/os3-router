@@ -205,6 +205,35 @@ class ContinueByLastReply(unittest.TestCase):
             self.assertIsNone(sessions.plan(k, m2)[1], label)
             sessions.done(k, None, m2, False)
 
+    def test_a_worker_step_continues_past_the_state_message_os3_appends(self):
+        """OS3's workers end every request with an assistant "call" of their own (id os3_…) and its result, the state of
+        the user's computers, and swap that pair for a new one in the next request."""
+        state = lambda n: [{"role": "assistant", "content": None, "tool_calls": [{"id": f"os3_{n}", "type": "function", "function": {"name": "node_states", "arguments": "{}"}}]},
+                           {"role": "tool", "tool_call_id": f"os3_{n}", "content": f"<node-states>{n}</node-states>"}]
+        base = [self.sysm, self.first]
+        k = sessions.key(base, TOOLS)
+        m1 = base + state(1)
+        self.assertEqual(sessions.plan(k, m1), (True, None, None))
+        sessions.done(k, "W1", m1, True, self.call)                     # we answered with a tool call
+        result = {"role": "tool", "tool_call_id": "call_abc123", "content": "done"}
+        m2 = base + [self.call, result] + state(2)
+        tracked, th, delta = sessions.plan(k, m2)
+        self.assertEqual((th, sessions.VIA.pop(k, None)), ("W1", "anchor"))
+        self.assertEqual(delta, [self.call, result] + state(2))          # our call, its result and the new state: nothing older
+        second = dict(self.call, tool_calls=[{"id": "call_def456", "type": "function", "function": {"name": "shell", "arguments": "{}"}}])
+        sessions.done(k, "W1", m2, True, second)
+        m3 = base + [self.call, result, second, {"role": "tool", "tool_call_id": "call_def456", "content": "ok"}] + state(3)
+        tracked, th, delta = sessions.plan(k, m3)
+        self.assertEqual((th, len(delta)), ("W1", 4))
+        sessions.done(k, None, m3, False)
+        # an answer that isn't ours after our reply still means: not continued
+        k2, base2 = self.stored(self.call)
+        other = base2 + [self.call, result, {"role": "assistant", "content": "someone else"}] + state(4)
+        self.assertIsNone(sessions.plan(k2, other)[1])
+        sessions.done(k2, None, other, False)
+        self.assertFalse(sessions.os3_own({"role": "assistant", "content": "words", "tool_calls": state(1)[0]["tool_calls"]}))
+        self.assertFalse(sessions.os3_own(self.call))
+
     def test_no_reply_stored_means_no_guessing(self):
         k, base = self.stored(None)
         m2 = base + [{"role": "assistant", "content": "changed"}, self.call, {"role": "tool", "tool_call_id": "call_abc123", "content": "done"}]
@@ -495,12 +524,14 @@ class ClaudeBackendTest(unittest.TestCase):
 
     def test_cmd_and_limits(self):
         from codex_os3 import claude_runner as C
-        cmd = C.build_cmd({"effort": "medium"}, "claude-opus-5-5-ultra", {"type": "object"})
-        self.assertEqual(cmd[cmd.index("--model") + 1], "claude-opus-5-5")
-        self.assertEqual(cmd[cmd.index("--effort") + 1], "max")
-        self.assertEqual(cmd[cmd.index("--tools") + 1], "")
-        self.assertIn("--no-session-persistence", cmd)
-        self.assertIn("--resume", C.build_cmd({"effort": "low"}, "claude-sonnet-5", resume="abc"))
+        with mock.patch.object(C, "supports", return_value=False):  # (never ask whatever claude this machine has)
+            cmd = C.build_cmd({"effort": "medium"}, "claude-opus-5-5-ultra", {"type": "object"})
+            self.assertEqual(cmd[cmd.index("--model") + 1], "claude-opus-5-5")
+            self.assertEqual(cmd[cmd.index("--effort") + 1], "max")
+            self.assertEqual(cmd[cmd.index("--tools") + 1], "")
+            self.assertIn("--no-session-persistence", cmd)
+            self.assertNotIn("--safe-mode", cmd)
+            self.assertIn("--resume", C.build_cmd({"effort": "low"}, "claude-sonnet-5", resume="abc"))
         rl = C.limits({"unifiedWindows": {"five_hour": {"utilization": 0.39, "resetsAt": 1},
                                           "seven_day": {"utilization": 0.44, "resetsAt": 2}}})
         self.assertEqual((rl["primary"]["used_percent"], rl["secondary"]["window_minutes"]), (39.0, 10080))
@@ -698,7 +729,7 @@ class SetupChoiceTest(unittest.TestCase):
         from codex_os3 import onboarding as O
         c = self.apply(self.cfg(), "claude")
         self.assertEqual({k: v["model"] for k, v in c["roles"].items()},
-                         {"chat": "claude-sonnet-5-5", "worker": "claude-sonnet-5-5", "background": "claude-haiku-4-5"})
+                         {"chat": "claude-sonnet-5-5", "worker": "claude-sonnet-5-5", "background": "claude-haiku-5-5"})
         self.assertEqual((O.choice(c), O.backends(c)), ("claude", {"claude"}))
         b = self.apply(self.cfg(), "both")
         self.assertEqual(O.choice(b), "both")
@@ -863,8 +894,8 @@ class CapacityTest(unittest.TestCase):
     def test_background_never_takes_the_last_place(self):
         import threading
         from codex_os3 import codex_runner as C
-        with mock.patch.object(C, "_slots", None), mock.patch.object(C, "_bg", None), mock.patch.object(C, "_bg_n", None):
-            cfg = {"max_codex": 3}
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}):
+            cfg = {"max_codex": 3, "min_free_mb": 0}
             alive = lambda: True
             bg = [C.take(cfg, "background", alive), C.take(cfg, "background", alive)]   # two of three places
             got = []
@@ -885,6 +916,114 @@ class CapacityTest(unittest.TestCase):
             again = [C.take(cfg, "worker", alive) for _ in range(3)]   # all three are free again: nothing leaked
             for r in again:
                 r()
+
+    def test_a_hundred_calls_run_at_once_and_the_next_one_waits(self):
+        import threading
+        from codex_os3 import codex_runner as C
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}):
+            cfg, alive = {"max_codex": 100, "min_free_mb": 0}, lambda: True   # (the number alone: not this machine's memory)
+            held = [C.take(cfg, "chat", alive) for _ in range(100)]   # none of these waits
+            self.assertEqual(C._running["all"], 100)
+            got = []
+            t = threading.Thread(target=lambda: got.append(C.take(cfg, "chat", alive)))
+            t.start()
+            t.join(0.3)
+            self.assertFalse(got)                         # the 101st waits for a place
+            held.pop()()
+            t.join(3)
+            self.assertEqual(len(got), 1)                 # and gets the one that came free, at once
+            for r in held + got:
+                r()
+                r()                                       # giving a place back twice frees it once
+            self.assertEqual(C._running["all"], 0)
+
+    def test_a_raised_setting_lets_waiting_calls_through(self):
+        import threading
+        from codex_os3 import codex_runner as C
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}):
+            alive = lambda: True
+            first = C.take({"max_codex": 1, "min_free_mb": 0}, "chat", alive)
+            got = []
+            t = threading.Thread(target=lambda: got.append(C.take({"max_codex": 1, "min_free_mb": 0}, "chat", alive)))
+            t.start()
+            t.join(0.3)
+            self.assertFalse(got)                         # one place, taken
+            third = C.take({"max_codex": 3, "min_free_mb": 0}, "chat", alive)   # the setting was raised: the next request brings it
+            t.join(3)
+            self.assertEqual(len(got), 1)                 # the waiting one runs too, without a restart
+            for r in [first, third] + got:
+                r()
+
+    def test_little_free_memory_holds_back_the_fourth_process_not_the_first_three(self):
+        import threading
+        from codex_os3 import codex_runner as C, platform_util
+        cfg, alive = {"max_codex": 100, "min_free_mb": 600}, lambda: True
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}), mock.patch.object(C, "_starts", []), \
+                mock.patch.object(C.store, "event") as event, mock.patch.object(platform_util, "available_mb", return_value=700):
+            held = [C.take(cfg, "chat", alive) for _ in range(3)]      # these always run
+            with self.assertRaises(C.ClientGone):                       # 700 MB free: a fourth would leave less than 600
+                C.take(cfg, "chat", lambda: False)
+            self.assertEqual(event.call_args.args[0], "memory_wait")
+            inside = C.take(cfg, "chat", alive, process=False)          # a call inside the long-running Codex starts nothing
+            C.take(dict(cfg, min_free_mb=0), "chat", alive)()           # switched off
+            got = []
+            t = threading.Thread(target=lambda: got.append(C.take(cfg, "chat", alive)))
+            t.start()
+            t.join(0.3)
+            self.assertFalse(got)                                       # waits …
+            held.pop()()
+            inside()
+            t.join(4)
+            self.assertEqual(len(got), 1)                               # … until one of the first three is done
+
+    def test_processes_that_just_started_count_before_they_have_grown(self):
+        from codex_os3 import codex_runner as C, platform_util
+        cfg, alive = {"max_codex": 100, "min_free_mb": 600}, lambda: True
+        with mock.patch.object(C, "_running", {"all": 0, "background": 0}), mock.patch.object(C, "_starts", []), \
+                mock.patch.object(C.store, "event"), mock.patch.object(platform_util, "available_mb", return_value=4000):
+            n = 0
+            try:
+                for _ in range(100):                                    # a hundred chats in the same moment, 4 GB free
+                    C.take(cfg, "chat", lambda: False)
+                    n += 1
+            except C.ClientGone:
+                pass
+            self.assertEqual(n, 13)                                     # 13 x 250 MB fit above the 600 MB that stay free
+            with mock.patch.object(platform_util, "available_mb", return_value=None):
+                C.take(cfg, "chat", lambda: False)                      # no reading (Windows): only the number counts
+
+    def test_saving_the_number_from_the_app(self):
+        from codex_os3 import config, ui_api
+        with mock.patch.object(ui_api.config, "save", return_value=dict(config.DEFAULTS)) as save, mock.patch.object(ui_api.store, "event"):
+            for bad in (0, 101, -1, "many", None, True):
+                self.assertEqual(ui_api.handle("POST", "config", {"max_codex": bad}, {}, dict(config.DEFAULTS))[0], 400, bad)
+            save.assert_not_called()
+            self.assertEqual(ui_api.handle("POST", "config", {"max_codex": "100", "min_free_mb": "0"}, {}, dict(config.DEFAULTS))[0], 200)
+            self.assertEqual(save.call_args[0][0], {"max_codex": 100, "min_free_mb": 0})
+
+    def test_free_memory_is_read_on_linux_and_macos(self):
+        from codex_os3 import platform_util as PU
+        with mock.patch.object(PU, "_mem", [0.0, None]), mock.patch.object(PU.sys, "platform", "linux"), \
+                mock.patch("builtins.open", mock.mock_open(read_data="MemTotal: 32000000 kB\nMemAvailable:    4384984 kB\n")):
+            self.assertEqual(PU.available_mb(), 4282)
+        vm = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 13398.\nPages active: 201838.\n" \
+             "Pages inactive: 198498.\nPages speculative: 3360.\nPages purgeable: 100.\n"
+        with mock.patch.object(PU, "_mem", [0.0, None]), mock.patch.object(PU.sys, "platform", "darwin"), \
+                mock.patch.object(PU.subprocess, "run", return_value=mock.Mock(stdout=vm)) as run:
+            self.assertEqual(PU.available_mb(), (13398 + 198498 + 3360 + 100) * 16384 // (1024 * 1024))
+            PU.available_mb()
+            self.assertEqual(run.call_count, 1)                         # asked again within the second: the same reading
+        with mock.patch.object(PU, "_mem", [0.0, None]), mock.patch.object(PU.sys, "platform", "win32"):
+            self.assertIsNone(PU.available_mb())
+
+    def test_the_setting_stays_between_one_and_a_hundred(self):
+        from codex_os3 import codex_runner as C, config
+        self.assertEqual(C.parallel({"max_codex": 0}), config.DEFAULTS["max_codex"])
+        self.assertEqual(C.parallel({}), config.DEFAULTS["max_codex"])
+        self.assertEqual(C.parallel({"max_codex": "x"}), config.DEFAULTS["max_codex"])
+        self.assertEqual(C.parallel({"max_codex": -4}), 1)
+        self.assertEqual(C.parallel({"max_codex": 5000}), 100)
+        self.assertEqual(C.parallel({"max_codex": "40"}), 40)
 
 
 class AppServerStartTest(unittest.TestCase):
@@ -1040,6 +1179,53 @@ class FdLimitTest(unittest.TestCase):
         fake.setrlimit.assert_not_called()
 
 
+class ClaudeEffortTest(unittest.TestCase):
+    """OS3's "none" slider reached the Claude CLI as the model name claude-haiku-5-5-none."""
+    def cfg(self, **roles):  # (os3_effort: these cases are about what happens when OS3's effort is the one used)
+        return {"model": "gpt-6-luna", "effort": "medium", "role_routing": True, "roles": roles, "os3_effort": True}
+
+    def test_none_on_a_listed_claude_role_becomes_its_lowest_level(self):
+        from codex_os3 import roles
+        cfg = self.cfg(chat={"model": "claude-haiku-5-5", "effort": "low"})
+        with mock.patch.object(roles, "claude_installed", return_value=True):
+            self.assertEqual(roles.pick(cfg, "chat", "gpt-6-luna", os3_effort="none"), "claude-haiku-5-5-low")
+
+    def test_unlisted_claude_model_takes_the_cli_levels(self):
+        from codex_os3 import roles
+        self.assertEqual(roles.fit_effort("claude-new-7-0", "none"), "low")
+        self.assertEqual(roles.fit_effort("claude-new-7-0", "ultra"), "max")
+        self.assertEqual(roles.fit_effort("claude-new-7-0", "xhigh"), "xhigh")
+        self.assertEqual(roles.fit_effort("claude-new-7-0", "bogus"), "medium")
+
+    def test_a_codex_model_that_lists_none_keeps_its_name_clean(self):
+        from codex_os3 import roles
+        from codex_os3.codex_runner import split_model
+        listed = [{"slug": "gpt-test", "name": "t", "efforts": ["none", "low", "medium"],
+                   "default_effort": "low", "backend": "codex"}]
+        cfg = self.cfg(chat={"model": "gpt-test", "effort": "low"})
+        with mock.patch.object(roles, "all_codex_models", return_value=listed), \
+                mock.patch.object(roles, "claude_installed", return_value=False):
+            model = roles.pick(cfg, "chat", "gpt-6-luna", os3_effort="none")
+        self.assertEqual(model, "gpt-test-none")
+        self.assertEqual(split_model(model, "medium"), ("gpt-test", "none"))
+
+    def test_split_model_takes_none_off_the_name(self):
+        from codex_os3.codex_runner import split_model
+        self.assertEqual(split_model("claude-haiku-5-5-none", "medium"), ("claude-haiku-5-5", "none"))
+
+    def test_haiku_5_5_is_offered_with_the_levels_the_cli_accepts(self):
+        from codex_os3 import roles
+        with mock.patch.object(roles, "claude_installed", return_value=True), \
+                mock.patch.object(roles, "all_codex_models", return_value=[]):
+            slugs = {m["slug"]: m for m in roles.available_models()}
+        self.assertEqual(slugs["claude-haiku-5-5"]["efforts"], ["low", "medium", "high", "xhigh", "max"])
+        self.assertEqual(slugs["claude-haiku-5-5"]["default_effort"], "low")
+
+    def test_claude_cli_never_gets_none(self):
+        from codex_os3 import claude_runner
+        self.assertEqual(claude_runner.EFFORTS["none"], "low")
+
+
 class UpdaterTest(unittest.TestCase):
     def test_install_from_release_archive(self):
         import io, tarfile
@@ -1078,9 +1264,28 @@ class UpdaterTest(unittest.TestCase):
 
 
 class EffortTest(unittest.TestCase):
-    def test_os3_slider_wins(self):
-        from codex_os3 import roles
+    def test_the_apps_effort_is_used(self):
+        """OS3 sends an effort with every request, also when nobody chose one there ("default": it picks, usually
+        low or none). On a real router the workers were set to xhigh in the app and ran at low for weeks."""
+        from codex_os3 import config, roles
+        self.assertFalse(config.DEFAULTS["os3_effort"])
         cfg = {"role_routing": True, "model": "gpt-6-luna", "effort": "medium",
+               "roles": {"worker": {"model": "gpt-6-sol", "effort": "xhigh"}, "chat": {"model": "gpt-6-luna", "effort": "medium"}},
+               "fallback": {"worker": {"model": "gpt-6-luna", "effort": "high"}}}
+        self.assertEqual(roles.pick(cfg, "worker", "gpt-6-luna", "low"), "gpt-6-sol-xhigh")
+        self.assertEqual(roles.pick(cfg, "chat", "gpt-6-luna", "none"), "gpt-6-luna-medium")
+        self.assertEqual(roles.pick_fallback(cfg, "worker", "low"), "gpt-6-luna-high")
+        # a role without an effort of its own still takes OS3's before the general default
+        cfg["roles"]["chat"] = {"model": "gpt-6-luna"}
+        self.assertEqual(roles.pick(cfg, "chat", "gpt-6-luna", "high"), "gpt-6-luna-high")
+        self.assertEqual(roles.pick(cfg, "chat", "gpt-6-luna"), "gpt-6-luna-medium")
+        # one model for everything: the id decides, OS3's effort doesn't
+        self.assertEqual(roles.pick(dict(cfg, role_routing=False), "worker", "gpt-6-luna", "high"), "gpt-6-luna")
+        self.assertEqual(roles.pick(dict(cfg, role_routing=False), "worker", "gpt-6-luna-low", "high"), "gpt-6-luna-low")
+
+    def test_os3_slider_wins_when_asked_to(self):
+        from codex_os3 import roles
+        cfg = {"role_routing": True, "model": "gpt-6-luna", "effort": "medium", "os3_effort": True,
                "roles": {"worker": {"model": "gpt-6-sol", "effort": "medium"}}}
         self.assertEqual(roles.requested_effort({"reasoning_effort": "xhigh"}), "xhigh")
         self.assertEqual(roles.requested_effort({"reasoning": {"effort": "High"}}), "high")

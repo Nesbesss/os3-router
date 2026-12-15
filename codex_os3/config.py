@@ -12,6 +12,7 @@ DEFAULTS = {
     "models": ["gpt-6-luna", "gpt-6-sol", "gpt-6-astra"],  # extra ids for /v1/models; the rest comes from Codex
     "effort": "medium",
     "role_routing": True,     # pick the model per OS3 role instead of the one OS3 sends
+    "os3_effort": False,      # True: the reasoning effort OS3 sends decides for chat and workers; False: the app's own setting
     "roles": {
         "chat": {"model": "gpt-6-luna", "effort": "medium"},
         "worker": {"model": "gpt-6-sol", "effort": "medium"},
@@ -19,8 +20,14 @@ DEFAULTS = {
     },
     "codex_bin": "",          # absolute path to codex (services often lack the user's PATH)
     "claude_bin": "",         # same for Claude Code (only needed when a role uses a Claude model)
-    "max_codex": 3,           # concurrent codex processes
+    "claude_config_dir": "",  # which Claude Code profile (account) to use, e.g. ~/.claude-work; empty = Claude Code's default
+    "max_codex": 8,           # model calls at once (chats, workers and background together), 1-100: each one is a
+                              # Claude Code process of about 250 MB, or a thread in the one long-running Codex
+    "min_free_mb": 600,       # memory that must stay free before a 4th, 5th… model process starts (0 = don't look):
+                              # many chats at once otherwise push the computer into swapping, or get programs killed
     "max_images": 2,          # newest screenshots attached per turn
+    "max_context": 200000,    # the largest context window /v1/models tells OS3 about (0 = each model's own, up to 1M):
+                              # OS3 fills what it is given, and a fuller prompt is slower and eats the limits faster
     "hang_idle_s": 90,        # no codex output/rollout growth for this long = hung upstream
     "hang_max_s": 600,
     "captures": False,        # store full request/response bodies (contain screenshots + secrets)
