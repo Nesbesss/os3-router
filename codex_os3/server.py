@@ -146,6 +146,15 @@ class Handler(BaseHTTPRequestHandler):
                 srv.active -= 1
 
     def do_OPTIONS(self):
+        path = self.path.split("?")[0].rstrip("/")
+        if path.startswith("/api/agents/bridge"):  # the OS3 tab's fallback transport: exact origin, never a wildcard
+            from . import bridge
+            h = bridge.preflight(path[len("/api/"):], self.headers.get("Origin"),
+                                 self.headers.get("Access-Control-Request-Method"),
+                                 self.headers.get("Access-Control-Request-Private-Network") == "true")
+            if h is None or not self.ui_ok(config.load()):
+                return self.send(403, b"", "text/plain", [("Vary", "Origin")])
+            return self.send(204, b"", "text/plain", h)
         self.send(204, b"", "text/plain", [("Access-Control-Allow-Origin", "*"),
                                             ("Access-Control-Allow-Headers", "Authorization, Content-Type")])
 
@@ -211,18 +220,32 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(401, {"error": "unauthorized"})
         # a web page on another origin can't send custom headers without a CORS preflight
         # (which we never answer for /api), so this blocks drive-by POSTs from the browser
+        cors, who = [], None
+        if path.startswith("/api/agents/bridge"):  # Connect via browser (bridge.py): who is calling, by exact origin
+            from . import bridge
+            who = bridge.via(path[len("/api/"):], self.headers.get("Origin"), cfg)
+            if who is None:
+                return self.send(403, {"error": "not allowed from this origin", "code": "BAD_ORIGIN"},
+                                 headers=[("Vary", "Origin")])
+            cors = bridge.cors_headers(who)
         if method == "POST" and self.headers.get("X-Codex-OS3") != "1":
-            return self.send(403, {"error": "missing X-Codex-OS3 header"})
+            return self.send(403, {"error": "missing X-Codex-OS3 header"}, headers=cors)
         q = {}
         try:
             data = self.body()[0] if method == "POST" else {}
+            if who is not None:
+                if not isinstance(data, dict):
+                    data = {}
+                data["_via"] = who  # set here only: whatever a caller sends under this name is replaced
+            elif isinstance(data, dict):
+                data.pop("_via", None)
             q = dict(p.split("=", 1) for p in self.path.split("?", 1)[1].split("&") if "=" in p) \
                 if "?" in self.path else {}
             code, out, ctype = ui_api.handle(method, path[len("/api/"):], data, q, cfg)
         except Exception as e:  # never take the worker down from the UI
             code, out, ctype = 500, {"error": f"{type(e).__name__}: {e}"}, "application/json"
         extra = [("Content-Disposition", f'attachment; filename="{q.get("name", "export")}.zip"')] \
-            if ctype == "application/zip" else []
+            if ctype == "application/zip" else list(cors)
         self.send(code, out, ctype, extra)
 
     def chat(self, cfg):

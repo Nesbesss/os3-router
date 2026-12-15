@@ -47,7 +47,8 @@ DEFAULTS = {
     "share_reports": None,    # anonymous problem reports to the developer: None = not asked yet
     "agents_url": "https://os3.rabbit.tech",  # the OS3 server whose agents (rabbits) the Agents page manages
     "agents_token": "",       # the OS3 sign-in token the Agents page acts with; empty = the page is off. Never shown.
-    "agents_source": "os3",   # what the Agents page shows: "os3" (agents_url) or "demo" (agents_demo_url, when set)
+    "agents_source": "os3",   # what the Agents page shows: "os3" (agents_url), "bridge" (the user's own OS3 tab,
+                              # bridge.py) or "demo" (agents_demo_url, when set)
     "agents_allow_writes": False,  # changes to real OS3 agents; off again after every Connect
     "agents_demo_url": "",    # a fake OS3 with demo agents (previews only); empty = no "Use demo data"
     "agents_demo_token": "",

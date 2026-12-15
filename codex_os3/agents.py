@@ -50,6 +50,9 @@ def base_url(cfg):
 
 
 def configured(cfg):
+    if cfg.get("_source") == "bridge":
+        from . import bridge
+        return bridge.paired()
     return bool(cfg.get("agents_token"))
 
 
@@ -70,7 +73,29 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(_NoRedirect)
 
 
+def _error(status, err, reason, token):
+    """The BackendError for an OS3 error answer (err: its JSON body, or anything else)."""
+    if status == 0 or 300 <= status < 400:
+        return BackendError(401, "REDIRECTED", "OS3 sent the request on to another page (usually its sign-in page) "
+                                               "instead of answering: the sign-in is wrong or expired", signin=True)
+    if not isinstance(err, dict):
+        err = {}
+    msg = err.get("error") if isinstance(err.get("error"), str) else None
+    err = err.get("error") if isinstance(err.get("error"), dict) else err
+    code = str(err.get("code") or "HTTP_%d" % status)
+    if status == 401:
+        return BackendError(401, code, SIGNIN_REFUSED, signin=True)
+    return BackendError(status, code, _scrub(str(err.get("message") or msg or reason or
+                                                "OS3 refused the request")[:300], token))
+
+
 def _call(cfg, method, path, body=None):
+    if cfg.get("_source") == "bridge":  # done in the user's own signed-in OS3 tab (bridge.py)
+        from . import bridge
+        status, out = bridge.request(cfg, method, path, body)
+        if not 200 <= status < 300:
+            raise _error(status, out, None, "")
+        return out if isinstance(out, dict) else {}
     token = cfg.get("agents_token") or ""
     if not token:
         raise BackendError(412, "NOT_CONNECTED", "the router has no OS3 sign-in to manage agents with")
@@ -84,22 +109,13 @@ def _call(cfg, method, path, body=None):
         with _opener.open(req, timeout=TIMEOUT_S) as r:
             raw = r.read()
     except urllib.error.HTTPError as e:
-        if 300 <= e.code < 400:
-            raise BackendError(401, "REDIRECTED", "OS3 sent the request on to another page (usually its sign-in page) "
-                                                  "instead of answering: the sign-in token is wrong or expired", signin=True)
-        try:
-            err = json.loads(e.read() or b"{}")
-        except ValueError:
-            err = {}
-        if not isinstance(err, dict):
-            err = {}
-        msg = err.get("error") if isinstance(err.get("error"), str) else None
-        err = err.get("error") if isinstance(err.get("error"), dict) else err
-        code = str(err.get("code") or "HTTP_%d" % e.code)
-        if e.code == 401:
-            raise BackendError(401, code, SIGNIN_REFUSED, signin=True)
-        raise BackendError(e.code, code, _scrub(str(err.get("message") or msg or e.reason or
-                                                    "OS3 refused the request")[:300], token))
+        err = {}
+        if not 300 <= e.code < 400:
+            try:
+                err = json.loads(e.read() or b"{}")
+            except ValueError:
+                err = {}
+        raise _error(e.code, err, e.reason, token)
     except (urllib.error.URLError, OSError) as e:
         reason = getattr(e, "reason", e)
         raise BackendError(502, "UNREACHABLE", f"could not reach OS3: {type(reason).__name__}")
@@ -131,6 +147,11 @@ def _view(raw):
 
 def snapshot(cfg, fresh=False):
     """{rev, fetched, view}: at most one OS3 read per POLL_S for all pages together."""
+    if cfg.get("_source") == "bridge":  # the tab pushes every 2.5 s: its last answer is the list
+        from . import bridge
+        view = _view(_call(cfg, "GET", "/api/os3/rabbits"))
+        rev = hashlib.sha256(json.dumps(view, sort_keys=True).encode()).hexdigest()[:16]
+        return {"rev": rev, "fetched": bridge.fetched(), "view": view}
     key = (base_url(cfg), hashlib.sha256((cfg.get("agents_token") or "").encode()).hexdigest())
     with _lock:
         if not fresh and _cache["key"] == key and _cache["view"] is not None and time.time() - _cache["ts"] < POLL_S:
@@ -292,11 +313,17 @@ def demo_available(cfg):
 
 
 def source(cfg):
+    """demo (the preview's fake OS3), bridge (the user's own OS3 tab, bridge.py) or os3 (a pasted sign-in token)."""
+    if cfg.get("agents_source") == "bridge":
+        return "bridge"
     return "demo" if cfg.get("agents_source") == "demo" and demo_available(cfg) else "os3"
 
 
 def effective(cfg):
     """cfg with agents_url/agents_token of the server the page shows, and whether it may change agents there."""
+    if source(cfg) == "bridge":
+        return dict(cfg, agents_url="https://os3.rabbit.tech", agents_token="", _source="bridge",
+                    _writes=bool(cfg.get("agents_allow_writes")))
     if source(cfg) == "demo":
         return dict(cfg, agents_url=cfg["agents_demo_url"], agents_token=cfg.get("agents_demo_token") or "",
                     _source="demo", _writes=True)
@@ -367,11 +394,12 @@ def token_expiry(token):
 
 def connection_status(cfg):
     """What the Connection panel shows. The token itself never appears: only whether one is saved."""
+    from . import bridge
     tok = cfg.get("agents_token") or ""
     base = base_url(cfg)
     return {"source": source(cfg), "demo_available": demo_available(cfg), "backend": base,
             "token_url": base + TOKEN_PATH, "token_set": bool(tok), "expiry": token_expiry(tok) if tok else None,
-            "allow_changes": bool(cfg.get("agents_allow_writes"))}
+            "allow_changes": bool(cfg.get("agents_allow_writes")), "bridge": bridge.public_status()}
 
 
 def connect(cfg, data):
@@ -407,10 +435,10 @@ def set_source(cfg, src):
         if not demo_available(cfg):
             raise BackendError(400, "NO_DEMO", "this router has no demo server")
         upd = {"agents_source": "demo"}
-    elif src == "os3":
-        upd = {"agents_source": "os3", "agents_allow_writes": False}  # back on the real OS3: read-only again
+    elif src in ("os3", "bridge"):
+        upd = {"agents_source": src, "agents_allow_writes": False}  # back on the real OS3: read-only again
     else:
-        raise BackendError(400, "INVALID_REQUEST", "source is demo or os3")
+        raise BackendError(400, "INVALID_REQUEST", "source is demo, bridge or os3")
     config.save(upd)
     invalidate()
     return connection_status(dict(cfg, **upd))
@@ -419,10 +447,13 @@ def set_source(cfg, src):
 def allow_changes(cfg, on):
     if not isinstance(on, bool):
         raise BackendError(400, "INVALID_REQUEST", "on is true or false")
-    if on and not configured(cfg):
+    if on and not configured(effective(cfg)):
         raise BackendError(412, "NOT_CONNECTED", "connect to OS3 first")
     upd = {"agents_allow_writes": on}
     config.save(upd)
+    if not on:
+        from . import bridge
+        bridge.drop_writes()
     return connection_status(dict(cfg, **upd))
 
 
@@ -443,6 +474,9 @@ def handle(method, path, data, q, cfg):
 
 
 def _handle(method, path, data, q, cfg):
+    if path == "agents/bridge" or path.startswith("agents/bridge/"):
+        from . import bridge
+        return bridge.handle(method, path, data, cfg)
     if method == "GET" and path == "agents/connection":
         return 200, connection_status(cfg)
     if method == "POST" and path == "agents/connect":
@@ -455,13 +489,17 @@ def _handle(method, path, data, q, cfg):
     if method == "POST" and path in WRITES and not cfg["_writes"]:
         raise BackendError(403, "READ_ONLY", READ_ONLY)
     if method == "GET" and path == "agents":
+        extra = {}
+        if cfg["_source"] == "bridge":
+            from . import bridge
+            extra["bridge"] = bridge.public_status()
         if not configured(cfg):
-            return 200, {"connected": False, "backend": base_url(cfg), "source": cfg["_source"]}
+            return 200, dict(extra, connected=False, backend=base_url(cfg), source=cfg["_source"])
         s = snapshot(cfg, fresh=q.get("fresh") == "1")
         if q.get("since") and q["since"] == s["rev"]:
-            return 200, {"connected": True, "changed": False, "rev": s["rev"], "fetched": s["fetched"],
-                         "source": cfg["_source"]}
-        return 200, dict(s["view"], connected=True, changed=True, rev=s["rev"], fetched=s["fetched"],
+            return 200, dict(extra, connected=True, changed=False, rev=s["rev"], fetched=s["fetched"],
+                             source=cfg["_source"])
+        return 200, dict(s["view"], **extra, connected=True, changed=True, rev=s["rev"], fetched=s["fetched"],
                          backend=base_url(cfg), source=cfg["_source"], read_only=not cfg["_writes"])
     if method == "GET" and path == "agents/connections":
         return 200, connections(cfg)
