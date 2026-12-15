@@ -25,7 +25,8 @@ OS3_ORIGIN = "https://os3.rabbit.tech"
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"   # no 0/O, 1/I/L
 CODE_TTL_S = 600
 MAX_TRIES = 5            # wrong codes before the code is replaced
-STALE_S = 10.0           # no sync for this long: the OS3 tab is closed (or the computer slept)
+STALE_S = 20.0           # no sync for this long: the OS3 tab is closed (or the computer slept); Safari can
+                         # hold back a background tab for over 10 s, a closed tab says bye at once
 INTERVAL_MS = 2500
 WRITE_WAIT_S = 20.0      # how long a change waits for the tab to do it
 READ_WAIT_S = 12.0
