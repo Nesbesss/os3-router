@@ -5,59 +5,81 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>os3-router · Agents</title>
 <style>
+/* rabbit OS3 look: colours, type and controls taken from the OS3 web app's own stylesheet (settings pages) */
 :root {
-  color-scheme: light;
-  --bg: #f4f4f1; --surface: #fcfcfb; --ink: #0b0b0b; --ink-2: #52514e; --ink-3: #8a8983;
-  --line: #e1e0d9; --axis: #c3c2b7; --accent: #2a78d6; --accent-track: #d9e7f8;
-  --good: #0ca30c; --good-ink: #006300; --warn: #fab219; --crit: #d03b3b;
-  --ring: rgba(11,11,11,0.10);
+  color-scheme: dark;
+  --bg: #131516; --text: #ebebeb; --text2: #8a8e99; --line: #2a2a2a;
+  --border-1: hsla(0,0%,100%,.06); --border-2: hsla(0,0%,100%,.1);
+  --input-bg: #26282a; --input-border: hsla(0,0%,100%,.12);
+  --accent: #ff4612; --accent-ink: #ff5120; --on-accent: #fff;
+  --yellow: #f9a800; --red: #c1121c; --bad: #ff6b6b; --ok: #3fbf86;
+  --overlay: hsla(0,0%,8%,.94);
+  --font: "Power Grotesk", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) {
-    color-scheme: dark;
-    --bg: #111110; --surface: #1a1a19; --ink: #ffffff; --ink-2: #c3c2b7; --ink-3: #8a8983;
-    --line: #2c2c2a; --axis: #383835; --accent: #3987e5; --accent-track: #1f3350;
-    --good-ink: #0ca30c; --ring: rgba(255,255,255,0.10);
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #d5d8dc; --text: #000; --text2: #4a5560; --line: #b8bcc2;
+    --border-1: rgba(0,0,0,.06); --border-2: rgba(0,0,0,.1);
+    --input-bg: #fff; --input-border: rgba(0,0,0,.12); --accent-ink: #ad300c; --bad: #c1121c; --ok: #00703c;
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-header { display: flex; align-items: center; gap: 14px; padding: 14px 26px; border-bottom: 1px solid var(--line); background: var(--surface); }
-header h1 { font-size: 16px; margin: 0; font-weight: 700; }
-header a { color: var(--accent); text-decoration: none; font-size: 13px; }
-.pill { margin-left: auto; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); }
-.pill.ok { color: var(--good-ink); border-color: var(--good); }
-.pill.bad { color: var(--crit); border-color: var(--crit); }
-main { max-width: 980px; margin: 0 auto; padding: 18px 26px 60px; }
-.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
-h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin: 22px 0 8px; font-weight: 600; }
-.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.name { font-size: 16px; font-weight: 650; }
-.handle, .meta { color: var(--ink-3); font-size: 12px; }
-.desc { color: var(--ink-2); margin: 4px 0 8px; }
-.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; background: var(--axis); }
-.btn { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
-.btn:hover { border-color: var(--axis); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.btn.danger { color: var(--crit); }
-.btn.danger.solid { background: var(--crit); border-color: var(--crit); color: #fff; }
-.btn:disabled { opacity: .5; cursor: default; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 200 17px/1.45 var(--font); letter-spacing: -.01em; -webkit-font-smoothing: antialiased; }
+header { display: flex; align-items: center; gap: 20px; padding: 18px 48px; border-bottom: 1px solid var(--line); }
+header h1 { font-size: 24px; margin: 0; font-weight: 200; }
+header a { color: var(--text2); text-decoration: none; font-size: 15px; }
+header a:hover { color: var(--accent-ink); }
+.pill { margin-left: auto; font-size: 13px; padding: 4px 12px; border-radius: 24px; border: 1px solid var(--line); color: var(--text2); }
+.pill.ok { color: var(--ok); border-color: var(--ok); }
+.pill.bad { color: var(--bad); border-color: var(--bad); }
+main { max-width: 900px; margin: 0 auto; padding: 32px 48px 64px; }
+.card { border-top: 1px solid var(--border-2); padding: 18px 0; }
+h2 { font-size: 24px; font-weight: 200; color: var(--text); margin: 40px 0 8px; }
+main > h2:first-child { margin-top: 0; }
+.row { display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap; }
+.name { font-size: 20px; font-weight: 400; }
+.handle, .meta { color: var(--text2); font-size: 14px; }
+.desc { color: var(--text2); margin: 6px 0 10px; }
+.dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; background: var(--text); }
+.btn { font: inherit; font-size: 15px; padding: 7px 18px; border-radius: 24px; border: 1px solid var(--line); background: transparent; color: var(--text); cursor: pointer; }
+.btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.primary:hover:not(:disabled) { color: var(--on-accent); filter: brightness(1.1); }
+.btn.danger { color: var(--bad); }
+.btn.danger.solid { background: var(--red); border-color: var(--red); color: #fff; }
+.btn:disabled { opacity: .4; cursor: default; }
 .spacer { flex: 1; }
-input[type=text], textarea, select { font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
-textarea { width: 100%; min-height: 110px; resize: vertical; }
-.models { display: grid; grid-template-columns: 110px 1fr; gap: 6px 10px; align-items: center; margin: 6px 0; }
-.models label { color: var(--ink-2); font-size: 12px; }
+input[type=text], input[type=password], textarea { font: inherit; font-size: 17px; font-weight: 200; padding: 4px 0 10px; border: none; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--text); }
+input::placeholder, textarea::placeholder { color: var(--text2); opacity: .55; }
+input:focus, textarea:focus { outline: none; border-bottom-color: var(--accent); box-shadow: 0 1px 0 var(--accent); }
+select { font: inherit; font-size: 15px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text); }
+select:focus { outline: none; border-color: var(--accent); }
+select:disabled, input:disabled, textarea:disabled { opacity: .5; }
+input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
+textarea { width: 100%; min-height: 120px; resize: vertical; line-height: 1.45; }
+.models { display: grid; grid-template-columns: 120px 1fr; gap: 8px 14px; align-items: center; margin: 10px 0; }
+.models label { color: var(--text2); font-size: 15px; }
 .models select { max-width: 520px; }
-.confirm { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--crit); border-radius: 10px; }
-.confirm p { margin: 0 0 8px; }
-details summary { cursor: pointer; color: var(--ink-2); font-size: 13px; margin-top: 6px; }
-.note { color: var(--ink-2); font-size: 13px; }
-.err { color: var(--crit); font-size: 13px; }
-.team { display: inline-block; padding: 2px 9px; margin: 2px 4px 2px 0; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--ink-2); }
-.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--surface);
-  padding: 8px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; display: flex; gap: 10px; align-items: center; pointer-events: none; }
+.confirm { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--red); border-radius: 18px; }
+.confirm p { margin: 0 0 10px; }
+details summary { cursor: pointer; color: var(--text2); font-size: 15px; margin-top: 8px; }
+details summary:hover { color: var(--accent-ink); }
+.note { color: var(--text2); font-size: 15px; }
+.err { color: var(--bad); font-size: 15px; }
+.team { display: inline-block; padding: 3px 12px; margin: 2px 6px 2px 0; border: 1px solid var(--line); border-radius: 24px; font-size: 14px; color: var(--text2); }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--overlay); color: #fff;
+  padding: 10px 18px; border-radius: 24px; font-size: 15px; opacity: 0; transition: opacity .2s; display: flex; gap: 12px; align-items: center; pointer-events: none; }
 .toast.show { opacity: 1; }
-.toast button { font: inherit; font-size: 12px; background: transparent; color: var(--surface); border: 1px solid var(--ink-3); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+.toast button { font: inherit; font-size: 13px; background: transparent; color: #fff; border: 1px solid hsla(0,0%,100%,.3); border-radius: 24px; padding: 3px 12px; cursor: pointer; }
+.guide { margin: 10px 0 18px; padding-left: 22px; color: var(--text2); font-size: 16px; }
+.guide li { margin: 4px 0; }
+.guide a { color: var(--accent-ink); word-break: break-all; }
+code { font: 13px var(--mono); background: var(--input-bg); padding: 1px 6px; border-radius: 6px; word-break: break-all; }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--text2); }
+.banner { margin: 10px 0; padding: 12px 16px; border: 1px solid var(--accent); border-radius: 18px; color: var(--accent-ink); font-weight: 400; }
+.readonly { margin: 0 0 12px; padding: 2px 0 2px 12px; border-left: 2px solid var(--yellow); color: var(--text2); font-size: 15px; }
 </style>
 </head>
 <body>
@@ -67,9 +89,30 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 13px; margin-
   <span class="pill" id="live">…</span>
 </header>
 <main>
+  <h2>Connection</h2>
+  <section class="card" id="conn">
+    <div class="row"><span id="conn-state" class="note">…</span><span class="spacer"></span>
+      <button class="btn" id="use-demo">Use demo data</button>
+      <button class="btn" id="use-os3" hidden>Use my OS3</button></div>
+    <div id="expired" class="banner" hidden>Sign-in expired, paste a new token. OS3 no longer accepts the saved sign-in token, so your agents can't be shown until you paste a fresh one below.</div>
+    <ol class="guide" id="guide">
+      <li>Sign in to OS3 in your browser: <a id="g-base" href="https://os3.rabbit.tech" target="_blank" rel="noopener">https://os3.rabbit.tech</a></li>
+      <li>In that same browser, open the token address: <a id="g-token-url" href="https://os3.rabbit.tech/api/auth/token" target="_blank" rel="noopener">https://os3.rabbit.tech/api/auth/token</a></li>
+      <li>Copy the token value. The page may show JSON like <code>{"accessToken":"eyJ…"}</code>: copy the text between the quotes after accessToken (pasting the whole JSON works too).</li>
+      <li>Paste it into Sign-in token below and press Connect.</li>
+    </ol>
+    <div class="row" style="align-items:flex-end">
+      <label class="field">OS3 address <input type="text" id="base" value="https://os3.rabbit.tech" size="28" spellcheck="false"></label>
+      <label class="field" style="flex:1">Sign-in token <input type="password" id="token" autocomplete="off" spellcheck="false" placeholder="paste the token here"></label>
+      <button class="btn primary" id="connect">Connect</button>
+    </div>
+    <div id="conn-msg" class="note" style="margin-top:8px"></div>
+    <label class="row" id="allow-wrap" style="margin-top:8px" hidden><input type="checkbox" id="allow"> <strong>Allow changes</strong> <span class="note">rename, model, create, edit, delete and undo on your real OS3 agents. Off after every Connect.</span></label>
+  </section>
   <div id="off" class="card" hidden></div>
   <div id="err" class="err"></div>
   <section id="on" hidden>
+    <div id="ro-note" class="readonly" hidden>Read-only: these are your real OS3 agents. Turn on Allow changes above to edit them.</div>
     <h2>New agent</h2>
     <div class="card">
       <div class="row">
@@ -90,7 +133,7 @@ details summary { cursor: pointer; color: var(--ink-2); font-size: 13px; margin-
 const api = async (path, opts={}) => {
   const r = await fetch("/api/" + path, opts);
   let body = null; try { body = await r.json(); } catch (e) {}
-  if (!r.ok) { const e = new Error((body && body.error) || ("HTTP " + r.status)); e.code = body && body.code; e.status = r.status; throw e; }
+  if (!r.ok) { const e = new Error((body && body.error) || ("HTTP " + r.status)); e.code = body && body.code; e.status = r.status; e.signin = !!(body && body.signin_expired); throw e; }
   return body;
 };
 const post = (path, body={}) => api(path, {method:"POST", headers:{"Content-Type":"application/json","X-Codex-OS3":"1"}, body: JSON.stringify(body)});
@@ -114,9 +157,40 @@ function toast(text, action) {
   toastTimer = setTimeout(() => { t.classList.remove("show"); t.style.pointerEvents = "none"; }, action ? 9000 : 3000);
 }
 
-const COLORS = {default:"#8a8983", red:"#d03b3b", orange:"#f07a1a", yellow:"#fab219", green:"#0ca30c", teal:"#14a3a3", blue:"#2a78d6", purple:"#7b4bd6", pink:"#d6489a"};
+const COLORS = {default:"var(--text)", red:"#ff2b00", orange:"#ff7514", yellow:"#ffed00", green:"#00bb2d", jade:"#00a36c", teal:"#00a8b5", sky:"#0085ca", blue:"#0092c8", violet:"#924e8c", purple:"#924e8c", magenta:"#d22d6f", pink:"#d22d6f"};  // the OS3 rabbit palette
 const ROLES = [["conversation", "chat"], ["agent", "tasks"]];
 let state = null, rev = null, conns = [], connModels = {}, open = {}, busy = false, stale = false;
+let conn = null, readOnly = false;   // the Connection panel: which server, and whether changes are allowed
+
+function fmtExpiry(x) {
+  if (!x) return "";
+  if (!x.jwt) return "token expiry unknown (not a JWT)";
+  if (!x.expires) return "token expiry unknown (the JWT has no expiry)";
+  const ms = x.expires * 1000, mins = Math.round((ms - Date.now()) / 60000), when = new Date(ms).toLocaleString();
+  if (mins <= 0) return "token expired " + when;
+  return "token expires " + when + " (in " + (mins < 120 ? mins + " min" : Math.round(mins / 60) + " h") + ")";
+}
+function updateGuide() {
+  const b = $("base").value.trim().replace(/\/+$/, "");
+  const ok = /^https?:\/\/[^\/\s]+$/.test(b);
+  $("g-base").textContent = b; $("g-token-url").textContent = b + "/api/auth/token";
+  $("g-base").href = ok ? b : "#"; $("g-token-url").href = ok ? b + "/api/auth/token" : "#";
+}
+function renderConn() {
+  if (!conn) return;
+  const demo = conn.source === "demo";
+  $("use-demo").hidden = !conn.demo_available || demo;
+  $("use-os3").hidden = !demo;
+  $("allow-wrap").hidden = demo || !conn.token_set;
+  $("allow").checked = !!conn.allow_changes;
+  readOnly = !demo && !conn.allow_changes;
+  if (document.activeElement !== $("base")) { $("base").value = conn.backend; updateGuide(); }
+  $("conn-state").textContent = demo ? "Showing demo data from a fake OS3 server, not your agents."
+    : conn.token_set ? "Your OS3 at " + conn.backend + " · " + (readOnly ? "read-only" : "changes allowed") + " · " + fmtExpiry(conn.expiry)
+    : "Not connected to your OS3 yet: follow the steps below.";
+}
+async function loadConn() { try { conn = await api("agents/connection"); renderConn(); } catch (e) { $("conn-msg").textContent = e.message; } }
+function reset() { state = null; rev = null; conns = []; connModels = {}; open = {}; $("list").replaceChildren(); $("on").hidden = true; }
 
 // a new list waits while the user is typing in a card, has a card's editor open or an action is under way
 function editing() {
@@ -127,20 +201,24 @@ function editing() {
 async function poll() {
   try {
     const r = await api("agents" + (rev ? "?since=" + rev : ""));
-    $("err").textContent = "";
+    $("err").textContent = ""; $("expired").hidden = true;
+    renderConn();
     if (!r.connected) { showOff(r); return; }
     $("off").hidden = true; $("on").hidden = false;
     const t = new Date((r.fetched || Date.now() / 1000) * 1000).toLocaleTimeString();
-    $("live").textContent = "live · " + t; $("live").className = "pill ok";
+    $("live").textContent = (r.source === "demo" ? "demo · " : "live · ") + t; $("live").className = "pill ok";
     if (r.changed) { state = r; rev = r.rev; if (editing()) stale = true; else render(); }
   } catch (e) {
     $("live").textContent = "not updating"; $("live").className = "pill bad";
-    $("err").textContent = e.message;
+    if (e.signin) {  // the saved token was refused: say so instead of showing an empty or old list
+      reset(); $("expired").hidden = false; $("err").textContent = "";
+      $("live").textContent = "sign-in expired";
+    } else $("err").textContent = e.message;
   }
 }
 function showOff(r) {
   $("on").hidden = true; $("off").hidden = false; $("live").textContent = "off"; $("live").className = "pill";
-  $("off").replaceChildren(el("p", {class: "note", text: "The Agents page is off: the router has no OS3 sign-in to manage agents with (server " + (r.backend || "") + ")."}));
+  $("off").replaceChildren(el("p", {class: "note", text: "No agents to show yet: connect to your OS3 with the steps above" + (conn && conn.demo_available ? ", or press Use demo data." : ".")}));
 }
 
 function modelLabel(m) {
@@ -150,7 +228,7 @@ function modelLabel(m) {
 }
 function modelSelect(agent, role) {
   const cur = (agent.models || {})[role] || null;
-  const s = el("select", {"aria-label": role + " model for " + agent.name});
+  const s = el("select", {"aria-label": role + " model for " + agent.name, disabled: readOnly});
   s.append(el("option", {value: "", text: "same as main"}));
   let found = !cur;
   for (const c of conns) {
@@ -228,7 +306,7 @@ function editBox(agent) {
   const ta = el("textarea", {"aria-label": "instructions for " + agent.name}); ta.value = agent.prompt || "";
   det.append(el("summary", {text: "instructions and description"}), desc, ta,
     el("div", {class: "row", style: "margin-top:6px"},
-      el("button", {class: "btn primary", text: "Save", onclick: async () => {
+      el("button", {class: "btn primary", text: "Save", disabled: readOnly, onclick: async () => {
         const ch = {};
         if (ta.value !== (agent.prompt || "")) ch.prompt = ta.value;
         if (desc.value !== (agent.description || "")) ch.description = desc.value;
@@ -247,10 +325,10 @@ function agentCard(agent, isMain) {
     agent.handle ? el("span", {class: "handle", text: "@" + agent.handle}) : null,
     isMain ? el("span", {class: "meta", text: "main rabbit"}) : null,
     el("span", {class: "spacer"}),
-    el("button", {class: "btn", text: "Rename", onclick: () => {
+    el("button", {class: "btn", text: "Rename", disabled: readOnly, onclick: () => {
       open[agent.id + ":rename"] = true; render();
       const i = document.querySelector(`[data-id="${CSS.escape(agent.id)}"] input`); if (i) { i.focus(); i.select(); } }}),
-    isMain ? null : el("button", {class: "btn danger", text: "Delete…", onclick: () => { open[agent.id + ":delete"] = true; render(); }})));
+    isMain ? null : el("button", {class: "btn danger", text: "Delete…", disabled: readOnly, onclick: () => { open[agent.id + ":delete"] = true; render(); }})));
   if (isMain) {
     card.append(el("p", {class: "note", text: "The main rabbit's instructions and models are set in OS3 itself (settings, model & billing)."}));
     return card;
@@ -266,6 +344,8 @@ function agentCard(agent, isMain) {
 function render() {
   if (!state) return;
   stale = false;
+  $("ro-note").hidden = !readOnly; $("create").disabled = readOnly;
+  if (readOnly) for (const k of Object.keys(open)) open[k] = false;
   const scroll = window.scrollY;
   $("list").replaceChildren(agentCard(state.defaultRabbit, true), ...state.rabbits.map(a => agentCard(a, false)));
   $("count").textContent = "· " + (state.rabbits.length + 1);
@@ -303,7 +383,37 @@ $("create").addEventListener("click", async () => {
 // a list that arrived while the user was typing shows once they leave the field (late enough not to eat a click)
 document.addEventListener("focusout", () => setTimeout(() => { if (stale && !editing()) render(); }, 400));
 
-(async () => { await poll(); if (state) await loadConnections(); setInterval(poll, 2500); })();
+// -- Connection panel ------------------------------------------------------------
+$("base").addEventListener("input", updateGuide);
+$("connect").addEventListener("click", async () => {
+  const msg = $("conn-msg");
+  if (!$("token").value.trim()) { msg.className = "err"; msg.textContent = "Paste the sign-in token first."; $("token").focus(); return; }
+  $("connect").disabled = true; msg.className = "note"; msg.textContent = "Connecting…";
+  try {
+    const r = await post("agents/connect", {url: $("base").value, token: $("token").value});
+    $("token").value = "";
+    conn = r;
+    msg.textContent = "Connected: " + r.count + " agents (" + r.names.join(", ") + "). Read-only until you turn on Allow changes.";
+    reset(); renderConn(); await poll(); if (state) await loadConnections();
+  } catch (e) {
+    msg.className = "err"; msg.textContent = "Not connected: " + e.message;
+  } finally { $("connect").disabled = false; }
+});
+async function useSource(src) {
+  try { conn = await post("agents/source", {source: src}); }
+  catch (e) { toast(e.message); return; }
+  $("conn-msg").textContent = "";
+  reset(); renderConn(); await poll(); if (state) await loadConnections();
+}
+$("use-demo").addEventListener("click", () => useSource("demo"));
+$("use-os3").addEventListener("click", () => useSource("os3"));
+$("allow").addEventListener("change", async () => {
+  try { conn = await post("agents/allow-changes", {on: $("allow").checked}); }
+  catch (e) { toast(e.message); }
+  renderConn(); render();
+});
+
+(async () => { await loadConn(); await poll(); if (state) await loadConnections(); setInterval(poll, 2500); })();
 </script>
 </body>
 </html>

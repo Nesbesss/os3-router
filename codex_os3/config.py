@@ -47,6 +47,10 @@ DEFAULTS = {
     "share_reports": None,    # anonymous problem reports to the developer: None = not asked yet
     "agents_url": "https://os3.rabbit.tech",  # the OS3 server whose agents (rabbits) the Agents page manages
     "agents_token": "",       # the OS3 sign-in token the Agents page acts with; empty = the page is off. Never shown.
+    "agents_source": "os3",   # what the Agents page shows: "os3" (agents_url) or "demo" (agents_demo_url, when set)
+    "agents_allow_writes": False,  # changes to real OS3 agents; off again after every Connect
+    "agents_demo_url": "",    # a fake OS3 with demo agents (previews only); empty = no "Use demo data"
+    "agents_demo_token": "",
 }
 
 _lock = threading.Lock()
@@ -79,9 +83,10 @@ def save(updates):
         cur.update({k: v for k, v in updates.items() if k in DEFAULTS})
         os.makedirs(HOME, exist_ok=True)
         tmp = PATH + ".tmp"
-        with open(tmp, "w") as f:
+        # 0600 from the first byte: the file holds the API key and the OS3 sign-in token
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
             json.dump(cur, f, indent=2)
-        os.chmod(tmp, 0o600)  # holds the API key
+        os.chmod(tmp, 0o600)
         os.replace(tmp, PATH)
     return load()
 

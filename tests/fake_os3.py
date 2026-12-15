@@ -33,6 +33,7 @@ class FakeOS3:
         self.state = copy.deepcopy(seed if seed is not None else SEED)
         self.deleted = {}
         self.calls = []          # (method, path, body) of every request, for the tests
+        self.redirect = None     # a path: answer every request with a 302 there (like a sign-in page)
         self.lock = threading.Lock()
         self.httpd = None
 
@@ -119,6 +120,12 @@ class FakeOS3:
                     body = {}
                 with fake.lock:
                     fake.calls.append((self.command, self.path, body))
+                    if fake.redirect:
+                        self.send_response(302)
+                        self.send_header("Location", fake.redirect)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
                     code, out = fake.handle(self.command, self.path.split("?")[0], body,
                                             self.headers.get("Authorization", ""))
                 data = json.dumps(out).encode()

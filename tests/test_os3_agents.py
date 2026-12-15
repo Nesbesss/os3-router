@@ -1,6 +1,6 @@
 """Agent manager: the router lists, creates, renames, re-models, edits and deletes the user's OS3 agents through the
 routes the OS3 desktop app uses. Offline: every call goes to tests/fake_os3.py, never to a real OS3 account."""
-import os, pathlib, sys, tempfile, unittest
+import base64, json, os, pathlib, re, sys, tempfile, time, unittest
 
 os.environ.setdefault("CODEX_OS3_HOME", tempfile.mkdtemp(prefix="cxos3-test-"))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -16,7 +16,9 @@ class AgentManager(unittest.TestCase):
     def setUp(self):
         self.fake = FakeOS3(TOKEN)
         self.url = self.fake.start()
-        self.cfg = dict(config.load(), agents_url=self.url, agents_token=TOKEN)
+        # changes allowed: these tests are about the actions; the read-only default has its own tests below
+        self.cfg = dict(config.load(), agents_url=self.url, agents_token=TOKEN, agents_source="os3",
+                        agents_allow_writes=True, agents_demo_url="")
         agents.invalidate()
 
     def tearDown(self):
@@ -181,6 +183,168 @@ class AgentManager(unittest.TestCase):
         self.assertIn("typed.value.trim() !== agent.name", page)  # delete stays disabled until the name is typed
         self.assertIn("setInterval(poll", page)
         self.assertIn('href="/agents"', pathlib.Path(server.UI_DIR, "index.html").read_text(encoding="utf-8"))
+
+
+def jwt(payload):
+    enc = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()  # noqa: E731
+    return enc(b'{"alg":"HS256","typ":"JWT"}') + "." + enc(json.dumps(payload).encode()) + "." + enc(b"not-checked")
+
+
+class Connection(unittest.TestCase):
+    """The Connection panel: the user pastes his sign-in token; the router keeps it in config.json only."""
+    KEYS = {"agents_url": "https://os3.rabbit.tech", "agents_token": "", "agents_source": "os3",
+            "agents_allow_writes": False}
+
+    def setUp(self):
+        config.save(self.KEYS)
+        self.fake = FakeOS3(TOKEN)
+        self.url = self.fake.start()
+        agents.invalidate()
+
+    def tearDown(self):
+        self.fake.stop()
+        config.save(self.KEYS)
+        agents.invalidate()
+
+    def api(self, method, path, data=None, q=None, cfg=None):
+        code, out, _ = ui_api.handle(method, path, data or {}, q or {}, cfg if cfg is not None else config.load())
+        return code, out
+
+    def connect(self, token=TOKEN, url=None):
+        return self.api("POST", "agents/connect", {"url": self.url if url is None else url, "token": token})
+
+    def writes(self):
+        return [c for c in self.fake.calls if c[0] in ("POST", "PATCH", "DELETE", "PUT") and not c[1].endswith("/models")]
+
+    def test_starts_not_connected_with_the_real_address(self):
+        code, out = self.api("GET", "agents/connection")
+        self.assertEqual(code, 200)
+        self.assertEqual((out["source"], out["token_set"], out["backend"]), ("os3", False, "https://os3.rabbit.tech"))
+        self.assertEqual(out["token_url"], "https://os3.rabbit.tech/api/auth/token")
+        self.assertEqual(self.api("GET", "agents")[1]["connected"], False)  # and no call to OS3 is made
+
+    def test_a_wrong_token_gives_a_plain_error_and_is_not_kept(self):
+        code, out = self.connect("wrong-token-123")
+        self.assertEqual(code, 401)
+        self.assertTrue(out["signin_expired"])
+        self.assertIn("refused this sign-in token: it is wrong or expired", out["error"])
+        self.assertIn(self.url + "/api/auth/token", out["error"])
+        self.assertNotIn("wrong-token-123", repr(out))
+        self.assertEqual(config.load()["agents_token"], "")
+        self.assertEqual([c[:2] for c in self.fake.calls], [("GET", "/api/os3/rabbits")])  # one read, nothing else
+
+    def test_an_unreachable_server(self):
+        code, out = self.connect(url="http://127.0.0.1:9")
+        self.assertEqual((code, out["code"]), (502, "UNREACHABLE"))
+        self.assertIn("could not reach http://127.0.0.1:9", out["error"])
+        self.assertNotIn(TOKEN, repr(out))
+
+    def test_connect_saves_the_token_in_config_only_and_starts_read_only(self):
+        code, out = self.connect()
+        self.assertEqual(code, 200, out)
+        self.assertEqual((out["count"], out["names"]), (3, ["rabbit", "scout", "builder"]))
+        self.assertEqual((out["source"], out["token_set"], out["allow_changes"]), ("os3", True, False))
+        self.assertEqual(os.stat(config.PATH).st_mode & 0o777, 0o600)
+        self.assertEqual(config.load()["agents_token"], TOKEN)
+        for path in ("agents/connection", "agents", "config", "agents/connections"):
+            self.assertNotIn(TOKEN, repr(self.api("GET", path)[1]), path)
+        self.assertNotIn(TOKEN, repr(out))
+        # read-only: every write is refused by the router before anything reaches OS3
+        n = len(self.writes())
+        for path, body in (("agents/create", {"name": "x"}),
+                           ("agents/update", {"id": "psn_demo_scout", "changes": {"name": "y"}}),
+                           ("agents/update", {"id": "psn_demo_scout", "changes": {"models": None}}),
+                           ("agents/delete", {"id": "psn_demo_scout", "confirm": "scout"}),
+                           ("agents/restore", {"id": "psn_demo_scout"})):
+            code, r = self.api("POST", path, body)
+            self.assertEqual((code, r["code"]), (403, "READ_ONLY"), path)
+        self.assertEqual(len(self.writes()), n)
+        # Allow changes on: writes go through, and delete still needs the typed name
+        self.assertTrue(self.api("POST", "agents/allow-changes", {"on": True})[1]["allow_changes"])
+        self.assertEqual(self.api("POST", "agents/update", {"id": "psn_demo_scout", "changes": {"name": "y"}})[0], 200)
+        self.assertEqual(self.api("POST", "agents/delete", {"id": "psn_demo_scout", "confirm": "scout"})[1]["code"],
+                         "CONFIRM_MISMATCH")
+        # a new Connect starts read-only again
+        self.assertEqual(self.connect()[1]["allow_changes"], False)
+        self.assertEqual(self.api("POST", "agents/create", {"name": "z"})[0], 403)
+
+    def test_pasted_json_or_bearer_prefix_is_accepted(self):
+        self.assertEqual(self.connect('{"accessToken": "%s"}' % TOKEN)[0], 200)
+        self.assertEqual(self.connect("  Bearer " + TOKEN + "\n")[0], 200)
+        self.assertEqual(config.load()["agents_token"], TOKEN)
+
+    def test_bad_input_never_reaches_the_network(self):
+        for url in ("ftp://x", "http://example.com", "https://os3.rabbit.tech/api/auth/token", "https://u:p@os3.rabbit.tech", ""):
+            code, out = self.connect(url=url)
+            self.assertEqual((code, out["code"]), (400, "BAD_URL"), url)
+        for tok in ("", "   ", "short", "has a space in it", "line\nbreak-123456", '{"user": 1}', "{not json"):
+            code, out = self.connect(tok)
+            self.assertEqual((code, out["code"]), (400, "BAD_TOKEN"), tok)
+            if tok.strip():
+                self.assertNotIn(tok.strip(), out["error"])
+        self.assertEqual(self.fake.calls, [])
+
+    def test_jwt_expiry_is_read_locally(self):
+        exp = int(time.time()) + 3600
+        tok = jwt({"sub": "someone", "email": "x@example.com", "exp": exp})
+        self.assertEqual(agents.token_expiry(tok), {"jwt": True, "expires": float(exp), "expired": False})
+        self.assertEqual(agents.token_expiry("opaque-token-value"), {"jwt": False, "expires": None, "expired": False})
+        self.assertEqual(agents.token_expiry("a.!!!.c")["jwt"], False)
+        self.fake.token = tok
+        code, out = self.connect(tok)
+        self.assertEqual(code, 200, out)
+        self.assertEqual(out["expiry"]["expires"], float(exp))
+        self.assertNotIn("x@example.com", repr(out))  # only the expiry leaves the payload
+        old = jwt({"exp": int(time.time()) - 60})
+        self.fake.calls.clear()
+        code, out = self.connect(old)
+        self.assertEqual((code, out["code"]), (400, "TOKEN_EXPIRED"))
+        self.assertEqual(self.fake.calls, [])  # known expired: OS3 is not even asked
+
+    def test_a_token_refused_later_says_sign_in_expired(self):
+        self.assertEqual(self.connect()[0], 200)
+        self.fake.token = "rotated-on-the-server"
+        agents.invalidate()
+        code, out = self.api("GET", "agents")
+        self.assertEqual(code, 401)
+        self.assertTrue(out["signin_expired"])
+        self.assertNotIn("rabbits", out)
+        self.assertNotIn(TOKEN, repr(out))
+
+    def test_a_redirect_is_not_followed(self):
+        self.fake.redirect = "/sign-in"
+        code, out = self.connect()
+        self.assertEqual(code, 401)
+        self.assertTrue(out["signin_expired"])
+        self.assertEqual([c[1] for c in self.fake.calls], ["/api/os3/rabbits"])  # the token went nowhere else
+        self.assertEqual(config.load()["agents_token"], "")
+
+    def test_demo_data_and_back(self):
+        cfg = dict(config.load(), agents_demo_url=self.url, agents_demo_token=TOKEN)
+        code, out = self.api("POST", "agents/source", {"source": "demo"}, cfg=cfg)
+        self.assertEqual((code, out["source"]), (200, "demo"))
+        cfg = dict(config.load(), agents_demo_url=self.url, agents_demo_token=TOKEN)
+        code, out = self.api("GET", "agents", cfg=cfg)
+        self.assertEqual((out["source"], out["read_only"]), ("demo", False))
+        self.assertEqual([out["defaultRabbit"]["name"]] + [r["name"] for r in out["rabbits"]], ["rabbit", "scout", "builder"])
+        self.assertNotIn(TOKEN, repr(out))
+        self.assertEqual(self.api("POST", "agents/update", {"id": "psn_demo_scout", "changes": {"name": "s2"}}, cfg=cfg)[0], 200)
+        code, out = self.api("POST", "agents/source", {"source": "os3"}, cfg=cfg)
+        self.assertEqual((out["source"], out["allow_changes"]), ("os3", False))
+        n = len(self.fake.calls)
+        cfg = dict(config.load(), agents_demo_url=self.url, agents_demo_token=TOKEN)
+        self.assertEqual(self.api("GET", "agents", cfg=cfg)[1]["connected"], False)
+        self.assertEqual(len(self.fake.calls), n)
+        self.assertEqual(self.api("POST", "agents/source", {"source": "demo"})[0], 400)  # no demo server configured
+
+    def test_page_connection_panel(self):
+        page = pathlib.Path(server.UI_DIR, "agents.html").read_text(encoding="utf-8")
+        self.assertRegex(page, r'<input type="password" id="token"[^>]*>')
+        self.assertNotRegex(re.search(r'<input type="password" id="token"[^>]*>', page).group(0), r"value=")
+        for text in ('value="https://os3.rabbit.tech"', "https://os3.rabbit.tech/api/auth/token", "accessToken",
+                     "Use demo data", "Allow changes", "Sign-in expired, paste a new token", "agents/connect",
+                     "agents/allow-changes", "agents/source"):
+            self.assertIn(text, page)
 
 
 if __name__ == "__main__":

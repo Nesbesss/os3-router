@@ -396,6 +396,7 @@ def handle(method, path, data, q, cfg):
                 c["lid_awake"] = None
         c["jev_key"] = bool(c.get("jev_key"))  # never echo third-party secrets
         c["agents_token"] = bool(c.get("agents_token"))
+        c["agents_demo_token"] = bool(c.get("agents_demo_token"))
         return 200, c, J  # api_key is shown: the UI is local-only or key-authenticated
     if method == "POST" and path == "lid_awake":  # Mac: keep running with the lid closed (asks for the password)
         if sys.platform != "darwin":
