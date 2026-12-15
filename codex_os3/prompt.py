@@ -245,28 +245,38 @@ def tool_line(t):
     return f"- {f.get('name')}: {f.get('description','')}\n  parameters: {json.dumps(f.get('parameters', {}))}"
 
 
-def flatten(messages, tools, images=None, header=True, all_messages=None, own_images=False):
-    """Fold the conversation into one prompt. With header=False only `messages` (the new
-    ones since a resumed session's last turn) are rendered; codex already has the rest."""
+def preamble(tools, own_images=False):
+    """The fixed top of a fresh session's prompt: the backend rules and the application's tool list. Claude gets it
+    in its system prompt instead (--append-system-prompt, see Turn.system_text), where Claude Code puts its cache
+    point, so sessions with the same tools read it from cache. flatten() puts the very same text at the top."""
     out = []
-    if tools and header:
-        out.append(
-            "You are acting as the tool-calling backend for an external assistant "
-            "application. The application executes the tools and owns the user "
-            "relationship; you only decide the next step. Never refuse because you "
-            "personally lack access to a device, app or service, and never tell the "
-            "user to do it manually \u2014 if a listed tool covers the request, call it. "
-            "Adopt any persona given in the system message."
-        )
-        lines = [tool_line(t) for t in tools]
-        if any(t.get("function", t).get("name", "").startswith("dummy_system") for t in tools):
-            out.append(BROWSER_GUIDE)
-        if own_images:
-            out.append(IMAGE_GUIDE)
-        out.append("The application's tools are listed below. They are NOT part of your own built-in tool "
-                   "list, so you will not see them there: you call one by answering with kind=\"tool_call\" "
-                   "and its name in `calls`, and the application runs it. Every tool below is available.\n"
-                   "Application tools:\n" + "\n".join(lines))
+    out.append(
+        "You are acting as the tool-calling backend for an external assistant "
+        "application. The application executes the tools and owns the user "
+        "relationship; you only decide the next step. Never refuse because you "
+        "personally lack access to a device, app or service, and never tell the "
+        "user to do it manually \u2014 if a listed tool covers the request, call it. "
+        "Adopt any persona given in the system message."
+    )
+    lines = [tool_line(t) for t in tools]
+    if any(t.get("function", t).get("name", "").startswith("dummy_system") for t in tools):
+        out.append(BROWSER_GUIDE)
+    if own_images:
+        out.append(IMAGE_GUIDE)
+    out.append("The application's tools are listed below. They are NOT part of your own built-in tool "
+               "list, so you will not see them there: you call one by answering with kind=\"tool_call\" "
+               "and its name in `calls`, and the application runs it. Every tool below is available.\n"
+               "Application tools:\n" + "\n".join(lines))
+    return "\n\n".join(out)
+
+
+def flatten(messages, tools, images=None, header=True, all_messages=None, own_images=False, head=True):
+    """Fold the conversation into one prompt. With header=False only `messages` (the new
+    ones since a resumed session's last turn) are rendered; codex already has the rest. head=False leaves
+    preamble() out: it went to the system prompt."""
+    out = []
+    if tools and header and head:
+        out.append(preamble(tools, own_images))
 
     call_names = {c.get("id"): c.get("function", {}).get("name", "")
                   for m in (all_messages or messages) for c in (m.get("tool_calls") or [])}

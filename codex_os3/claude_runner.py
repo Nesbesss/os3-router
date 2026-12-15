@@ -14,6 +14,8 @@ AUTH_RE = re.compile(r"not logged in|run /login|invalid api key|oauth token .{0,
 # Claude Code too old for the model, or no access to it: "There's an issue with the selected model (…). It may
 # not exist or you may not have access to it."
 MODEL_RE = re.compile(r"issue with the selected model|may not have access", re.I)
+# bytes: Linux takes at most 128 KiB in one argument
+APPEND_MAX = 100_000
 EFFORTS = {"none": "low", "minimal": "low", "ultra": "max"}  # codex effort names without a Claude equivalent
 
 
@@ -66,7 +68,7 @@ def supports(bin_path, flag):
     return flag in _flags[bin_path]
 
 
-def build_cmd(cfg, model, schema=None, resume=None, keep=False):
+def build_cmd(cfg, model, schema=None, resume=None, keep=False, append=None):
     model, effort = split_model(model, cfg["effort"])
     # Claude Code's own tools, MCP servers, skills and user/project settings (incl. hooks) are
     # off: the app executes tools, Claude only decides.
@@ -75,6 +77,8 @@ def build_cmd(cfg, model, schema=None, resume=None, keep=False):
            "--include-partial-messages",  # streamed tokens = activity for hang detection
            "--tools", "", "--setting-sources", "project", "--strict-mcp-config",
            "--disable-slash-commands", "--system-prompt", SYSTEM]
+    if append:  # the application's tools (prompt.preamble): fixed for a session, passed unchanged on every resume
+        cmd += ["--append-system-prompt", append]
     if supports(cmd[0], "--safe-mode"):  # newer Claude Code: also no CLAUDE.md, plugins, memory or custom agents
         cmd.append("--safe-mode")
     if schema:
@@ -118,11 +122,11 @@ def limits(info):
     return rl if rl["primary"] or rl["secondary"] else None
 
 
-def run(cfg, prompt, model, schema=None, alive=lambda: True, images=(), resume=None, keep=False, role=None):
+def run(cfg, prompt, model, schema=None, alive=lambda: True, images=(), resume=None, keep=False, role=None, append=None):
     """-> (text, usage, session_id, rate_limits). Raises ClientGone, CodexHung, UsageLimit,
     RuntimeError."""
     os.makedirs(WORKDIR, exist_ok=True)
-    cmd = build_cmd(cfg, model, schema, resume, keep)
+    cmd = build_cmd(cfg, model, schema, resume, keep, append)
     release = take(cfg, role, alive)
     try:
         idle = idle_limit(cfg, split_model(model, cfg["effort"])[1], role)

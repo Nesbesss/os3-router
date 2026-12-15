@@ -26,6 +26,7 @@ DEFAULTS = {
     "min_free_mb": 600,       # memory that must stay free before a 4th, 5th… model process starts (0 = don't look):
                               # many chats at once otherwise push the computer into swapping, or get programs killed
     "max_images": 2,          # newest screenshots attached per turn
+    "tools_in_system": True,  # Claude: the tool list goes to a new session's system prompt (cached across sessions)
     "max_context": 200000,    # the largest context window /v1/models tells OS3 about (0 = each model's own, up to 1M):
                               # OS3 fills what it is given, and a fuller prompt is slower and eats the limits faster
     "hang_idle_s": 90,        # no codex output/rollout growth for this long = hung upstream

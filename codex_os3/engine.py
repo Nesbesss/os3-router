@@ -7,7 +7,7 @@ main codex call (resumed session when possible, one fresh retry on failure/hang)
   -> tool-call repair (JSON, node ids, dlam scripts, missing feed_image)."""
 import json, os, time, uuid
 
-from . import accounts, appserver, claude_runner, codex_runner, config, notify, prompt as P, repair, roles, sessions, store
+from . import accounts, appserver, claude_runner, codex_runner, config, notify, platform_util, prompt as P, repair, roles, sessions, store
 from .codex_runner import ClientGone, CodexHung, SignedOut, UsageLimit
 
 
@@ -143,10 +143,22 @@ class Turn:
         log(f"[{self.task}] {kind}: {msg}")
         store.event(kind, msg, task=self.task, level=level, data=data)
 
+    def system_text(self):
+        """Claude: the fixed preamble and the tool list go to a new session's system prompt, where Claude Code puts its
+        cache point, so sessions with the same tools read them from cache instead of writing them again. Same words,
+        same order; only where they sit changes. None: they stay at the top of the prompt (Codex, no tools, switched
+        off, Windows' short command line, a list too long for one argument)."""
+        if self.backend != "claude" or not self.tools or not self.cfg.get("tools_in_system", True) or platform_util.WINDOWS:
+            return None
+        text = P.preamble(self.tools, self.own_images())
+        return text if len(text.encode()) <= claude_runner.APPEND_MAX else None
+
     def build(self, full, delta=None):
         src = self.msgs if full else delta
         imgs = P.Images(src, self.cfg["max_images"])
-        p = (P.flatten(self.msgs, self.tools, imgs, own_images=self.own_images()) if full else
+        if full:
+            self.fresh_sys = self.system_text()
+        p = (P.flatten(self.msgs, self.tools, imgs, own_images=self.own_images(), head=not self.fresh_sys) if full else
              P.flatten(delta, self.tools, imgs, header=False, all_messages=self.msgs, own_images=self.own_images()))
         if not full and self.note:  # a continued session whose instructions changed: the changes come first
             p = self.note + "\n\n" + p
@@ -172,6 +184,7 @@ class Turn:
     stream_sink = None  # set by the server for a streamed request: receives answer text as it's written
     streamed = ""
     first_out = None  # when the first words of a streamed answer went out
+    fresh_sys = None  # Claude: a new session's --append-system-prompt (prompt.preamble), set by build(full=True)
 
     def codex(self, prompt, images=(), resume=None, keep=False, stream=False):
         runner, extra = (claude_runner if self.backend == "claude" else codex_runner), {}
@@ -181,6 +194,8 @@ class Turn:
             extra["account"] = self.account
             if self.own_images():
                 extra["image_gen"] = True
+        if self.backend == "claude":  # a resumed session gets exactly what it started with (old format: nothing)
+            extra["append"] = store.thread_sys(resume) if resume else self.fresh_sys
         if self.backend == "codex" and engine_of(self.cfg) == "appserver":  # one long-running codex
             runner = appserver
             if stream and self.stream_sink and not self.streamed and self.role in ("chat", "worker") and not self.forced \
@@ -191,6 +206,8 @@ class Turn:
                 extra["on_text"] = cs.feed  # add to the options: replacing them lost the account
         text, usage, thread, limits = runner.run(
             self.cfg, prompt, self.model, self.schema, self.alive, images, resume, keep, role=self.role, **extra)
+        if extra.get("append") and not resume and keep and thread:
+            store.thread_sys_put(thread, extra["append"])
         if self.backend == "codex":
             limits_key = accounts.backend_key(self.account)
         else:
