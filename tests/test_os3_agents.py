@@ -244,7 +244,8 @@ class Connection(unittest.TestCase):
         self.assertEqual(code, 200, out)
         self.assertEqual((out["count"], out["names"]), (3, ["rabbit", "scout", "builder"]))
         self.assertEqual((out["source"], out["token_set"], out["allow_changes"]), ("os3", True, False))
-        self.assertEqual(os.stat(config.PATH).st_mode & 0o777, 0o600)
+        if os.name != "nt":  # Windows has no POSIX file modes (stat reports 0o666); the mode check runs on macOS and Linux
+            self.assertEqual(os.stat(config.PATH).st_mode & 0o777, 0o600)
         self.assertEqual(config.load()["agents_token"], TOKEN)
         for path in ("agents/connection", "agents", "config", "agents/connections"):
             self.assertNotIn(TOKEN, repr(self.api("GET", path)[1]), path)

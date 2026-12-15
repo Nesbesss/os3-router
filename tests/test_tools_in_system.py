@@ -8,7 +8,7 @@ from unittest import mock
 os.environ.setdefault("CODEX_OS3_HOME", tempfile.mkdtemp(prefix="cxos3-test-"))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from codex_os3 import claude_runner, config, engine, platform_util, prompt as P, sessions, store  # noqa: E402
+from codex_os3 import claude_runner, config, engine, platform_util, prompt as P, roles, sessions, store  # noqa: E402
 
 TOOLS = [{"type": "function", "function": {"name": "create_task", "description": "Make a task", "parameters": {"type": "object"}}},
          {"type": "function", "function": {"name": "shell", "description": "Run a command", "parameters": {"type": "object"}}}]
@@ -21,6 +21,10 @@ class ToolsInSystemPrompt(unittest.TestCase):
     def setUp(self):
         self.seen = []
         self.cfg = dict(config.load(), engine="exec", role_routing=False)
+        # Claude Code counts as installed (claude_runner.run is faked), so the Claude model is not swapped for Codex
+        installed = mock.patch.object(roles, "claude_installed", return_value=True)
+        installed.start()
+        self.addCleanup(installed.stop)
 
     def fake(self, thread):
         def run(cfg, prompt, model, schema, alive, images, resume, keep, **kw):
