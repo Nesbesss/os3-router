@@ -7,6 +7,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.9", "3.12"]
+        # ubuntu-latest (26.04) has no Python 3.9 build anymore; the router still supports 3.9, so test it on 24.04
+        exclude:
+          - { os: ubuntu-latest, python: "3.9" }
+        include:
+          - { os: ubuntu-24.04, python: "3.9" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

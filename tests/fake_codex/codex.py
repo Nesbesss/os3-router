@@ -3,7 +3,10 @@
 Prompt triggers: FAKE_LIMIT (usage limit error), FAKE_HANG (sleep forever), FAKE_FINAL (final
 answer instead of a tool call), FAKE_BADJSON (invalid tool-call arguments), FAKE_LIMIT_SOL (usage
 limit only for *sol* models), FAKE_PLAN (the plan has no *sol* models), FAKE_SIGNEDOUT, FAKE_NOTFOUND (gives up with "couldn't find" until nudged)."""
-import json, os, sys, time, uuid
+import base64, json, os, sys, time, uuid
+
+# a 1x1 PNG
+PNG = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
 a = sys.argv[1:]
 if "--version" in a:
@@ -63,6 +66,7 @@ if a[:1] == ["app-server"]:  # JSON-RPC over stdio, like `codex app-server`
         meth, p, rid = m.get("method"), m.get("params") or {}, m["id"]
         if meth == "thread/start":
             tid = str(uuid.uuid4()); threads[tid] = {"turns": 0, "ephemeral": p.get("ephemeral", True), "total": {}}
+            threads[tid]["image_gen"] = (p.get("config") or {}).get("features.image_generation")
             out({"id": rid, "result": {"thread": {"id": tid}}})
         elif meth == "thread/resume":
             threads.setdefault(p["threadId"], {"turns": 1, "ephemeral": False, "total": {}})
@@ -80,6 +84,30 @@ if a[:1] == ["app-server"]:  # JSON-RPC over stdio, like `codex app-server`
                 note("error", error={"message": err}, willRetry=False)
                 note("turn/completed", turn={"status": "failed", "error": {"message": err}})
                 continue
+            if "<image_request>" in prompt:  # images.py: the image tool, one item per image
+                text, item = "DONE", {"type": "imageGeneration", "id": "ig-1", "status": "completed", "result": ""}
+                if "FAKE_REFUSE" in prompt:
+                    text, item = "REFUSED: not allowed", None
+                elif "FAKE_NOIMAGE" in prompt or not th.get("image_gen"):
+                    text, item = "FAILED: no image tool", None
+                elif "FAKE_IMGLIMIT" in prompt:
+                    text = "FAILED: limit"
+                    item.update(status="failed", failure={"type": "usageLimitExceeded", "limitId": "images", "resetsAt": 1800000000})
+                else:
+                    n = sum(x.get("type") == "localImage" and os.path.getsize(x["path"]) > 0 for x in p["input"])
+                    item["revisedPrompt"] = f"inputs={n} " + prompt.split("<image_request>\n")[1].split("</image_request>")[0].strip()
+                    if "FAKE_SAVED" in prompt or "FAKE_ELSEWHERE" in prompt:  # the item names a file instead
+                        d = os.path.join(os.environ["CODEX_HOME"], "generated_images" if "FAKE_SAVED" in prompt else "other", tid)
+                        os.makedirs(d)
+                        item["savedPath"] = os.path.join(d, "a.png")
+                        with open(item["savedPath"], "wb") as f:
+                            f.write(base64.b64decode(PNG))
+                    else:
+                        item["result"] = PNG
+                    if "FAKE_NOTEXT" in prompt:
+                        text = ""
+                if item:
+                    note("item/completed", item=item)
             for i in range(0, len(text), 7):
                 note("item/agentMessage/delta", delta=text[i:i + 7])
             note("item/completed", item={"type": "agentMessage", "text": text})

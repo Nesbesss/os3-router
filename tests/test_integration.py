@@ -236,5 +236,67 @@ class Service(unittest.TestCase):
         self.assertTrue(pids - {before}, "new worker never answered; service log:\n" + open(self.log.name).read()[-3000:])
 
 
+@unittest.skipIf(sys.platform == "win32", "the stand-in for Claude Code is a script with a #! line")
+class ManyChats(unittest.TestCase):
+    """A hundred OS3 chats asking in the same moment, each answered by its own Claude Code process."""
+    N = 100
+
+    def serve(self, tmp, max_codex):
+        home, marks, port = os.path.join(tmp, "home"), os.path.join(tmp, "marks"), free_port()
+        os.makedirs(home)
+        os.makedirs(marks)
+        role = {"model": "claude-haiku-5-5", "effort": "low"}
+        with open(os.path.join(home, "config.json"), "w") as f:
+            json.dump({"port": port, "api_key": "cx-test", "watchdog": False, "auto_update": False, "max_codex": max_codex,
+                       "min_free_mb": 0,  # (the stand-ins are small: this test is about the number, not this machine's memory)
+                       "claude_bin": os.path.join(ROOT, "tests", "fake_claude", "claude"),
+                       "roles": {"chat": role, "worker": role, "background": role}}, f)
+        env = dict(os.environ, CODEX_OS3_HOME=home, CODEX_HOME=os.path.join(tmp, "codex"), HOME=tmp, PYTHONUNBUFFERED="1",
+                   FAKE_CLAUDE_DIR=marks, FAKE_CLAUDE_WANT=str(self.N))
+        log = open(os.path.join(tmp, "service.log"), "w")
+        proc = subprocess.Popen([sys.executable, "-m", "codex_os3", "serve"], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+        self.addCleanup(log.close)
+        self.addCleanup(proc.wait, 60)
+        self.addCleanup(proc.terminate)
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/health?ready=1", timeout=5).read()
+                return port, log.name
+            except OSError:
+                time.sleep(0.2)
+        raise RuntimeError("service did not start: " + open(log.name).read())
+
+    def ask(self, port, i, out):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
+                                     # (a request without tools counts as background work, which leaves one place
+                                     # free for chats: the system line makes these worker steps, which may use all)
+                                     json.dumps({"messages": [{"role": "system", "content": "You are a worker agent."},
+                                                              {"role": "user", "content": f"chat {i}"}]}).encode(),
+                                     {"Content-Type": "application/json", "Authorization": "Bearer cx-test"})
+        try:
+            out[i] = json.load(urllib.request.urlopen(req, timeout=90))["choices"][0]["message"]["content"]
+        except Exception as e:
+            out[i] = f"{type(e).__name__}: {e}"
+
+    def test_a_hundred_chats_are_answered_at_the_same_time(self):
+        with tempfile.TemporaryDirectory(prefix="cxos3-many-") as tmp:
+            port, log = self.serve(tmp, self.N)
+            out = {}
+            threads = [threading.Thread(target=self.ask, args=(port, i, out)) for i in range(self.N)]
+            t0 = time.time()
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(120)
+            # each stand-in answers only once all hundred run together (or gives up after 20 s and says how many it saw)
+            with open(log) as f:
+                tail = f.read()[-2000:]
+            self.assertEqual({out.get(i) for i in range(self.N)}, {f"together:{self.N}"},
+                             f"after {time.time() - t0:.0f} s; service log:\n{tail}")
+            db = sqlite3.connect(os.path.join(tmp, "home", "state.db"))
+            self.addCleanup(db.close)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM requests WHERE status='ok'").fetchone()[0], self.N)
+
+
 if __name__ == "__main__":
     unittest.main()

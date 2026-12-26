@@ -7,7 +7,7 @@ main codex call (resumed session when possible, one fresh retry on failure/hang)
   -> tool-call repair (JSON, node ids, dlam scripts, missing feed_image)."""
 import json, os, time, uuid
 
-from . import accounts, appserver, claude_runner, codex_runner, config, notify, prompt as P, repair, roles, sessions, store
+from . import accounts, agy_runner, appserver, claude_runner, codex_runner, config, notify, platform_util, prompt as P, repair, roles, sessions, store
 from .codex_runner import ClientGone, CodexHung, SignedOut, UsageLimit
 
 
@@ -143,11 +143,25 @@ class Turn:
         log(f"[{self.task}] {kind}: {msg}")
         store.event(kind, msg, task=self.task, level=level, data=data)
 
+    def system_text(self):
+        """Claude: the fixed preamble and the tool list go to a new session's system prompt, where Claude Code puts its
+        cache point, so sessions with the same tools read them from cache instead of writing them again. Same words,
+        same order; only where they sit changes. None: they stay at the top of the prompt (Codex, no tools, switched
+        off, Windows' short command line, a list too long for one argument)."""
+        if self.backend != "claude" or not self.tools or not self.cfg.get("tools_in_system", True) or platform_util.WINDOWS:
+            return None
+        text = P.preamble(self.tools, self.own_images())
+        return text if len(text.encode()) <= claude_runner.APPEND_MAX else None
+
     def build(self, full, delta=None):
         src = self.msgs if full else delta
         imgs = P.Images(src, self.cfg["max_images"])
-        p = (P.flatten(self.msgs, self.tools, imgs, own_images=self.own_images()) if full else
+        if full:
+            self.fresh_sys = self.system_text()
+        p = (P.flatten(self.msgs, self.tools, imgs, own_images=self.own_images(), head=not self.fresh_sys) if full else
              P.flatten(delta, self.tools, imgs, header=False, all_messages=self.msgs, own_images=self.own_images()))
+        if not full and self.note:  # a continued session whose instructions changed: the changes come first
+            p = self.note + "\n\n" + p
         if self.forced:
             p += P.FORCE_NUDGE.format(which="any tool" if self.forced == "*" else f"call `{self.forced}`")
         streak = P.observe_streak(self.msgs) if self.tools else 0
@@ -164,19 +178,25 @@ class Turn:
         return imgs, p
 
     account = None  # which Codex account serves this request (accounts.MAIN, "2", ...)
+    note = None  # what changed in a continued session's instructions (sessions.changes)
+    keep_meta = None  # the tools of a chat or worker step, whose session may be continued under a new key
     tools = ()
     stream_sink = None  # set by the server for a streamed request: receives answer text as it's written
     streamed = ""
     first_out = None  # when the first words of a streamed answer went out
+    fresh_sys = None  # Claude: a new session's --append-system-prompt (prompt.preamble), set by build(full=True)
 
     def codex(self, prompt, images=(), resume=None, keep=False, stream=False):
-        runner, extra = (claude_runner if self.backend == "claude" else codex_runner), {}
+        runner = agy_runner if self.backend == "agy" else claude_runner if self.backend == "claude" else codex_runner
+        extra = {}
         if self.backend == "codex":
             if self.account is not None and self.account not in accounts.all_accounts():
                 raise SignedOut("This Codex account was removed from the router. Add an account under Accounts.")
             extra["account"] = self.account
             if self.own_images():
                 extra["image_gen"] = True
+        if self.backend == "claude":  # a resumed session gets exactly what it started with (old format: nothing)
+            extra["append"] = store.thread_sys(resume) if resume else self.fresh_sys
         if self.backend == "codex" and engine_of(self.cfg) == "appserver":  # one long-running codex
             runner = appserver
             if stream and self.stream_sink and not self.streamed and self.role in ("chat", "worker") and not self.forced \
@@ -187,6 +207,8 @@ class Turn:
                 extra["on_text"] = cs.feed  # add to the options: replacing them lost the account
         text, usage, thread, limits = runner.run(
             self.cfg, prompt, self.model, self.schema, self.alive, images, resume, keep, role=self.role, **extra)
+        if extra.get("append") and not resume and keep and thread:
+            store.thread_sys_put(thread, extra["append"])
         if self.backend == "codex":
             limits_key = accounts.backend_key(self.account)
         else:
@@ -282,17 +304,25 @@ class Turn:
     def run(self):
         """-> (message dict, finish_reason)."""
         tools = self.tools
-        self.tracked, thread, delta = (sessions.plan(self.task, self.msgs)
+        self.keep_meta = tools if self.role in ("chat", "worker") else None  # (background calls stay as they were)
+        self.tracked, thread, delta = (sessions.plan(self.task, self.msgs, self.keep_meta)
                                        if tools and self.msgs else (False, None, None))
-        via = sessions.VIA.pop(self.task, None) if self.task else None  # continued by finding our own last reply
+        via, why = None, {}
+        if self.tracked:  # (an untracked parallel retry must not take what plan() left for the tracked request)
+            via = sessions.VIA.pop(self.task, None)  # continued by finding our own last reply
+            self.note = sessions.NOTE.pop(self.task, None)  # what changed in its instructions since then
+            why = sessions.WHY.pop(self.task, None) or {}
+        elif tools and self.msgs:
+            why = {"reason": "standalone_busy"}
         images, prompt = self.build(full=not thread, delta=delta)
         if not prompt:
             if self.tracked:
                 sessions.done(self.task, None, self.msgs, False)
             raise EngineError("no messages")
-        if thread and (accounts.owner(thread) if self.backend == "claude" else sessions.is_claude(thread)):  # a thread of the other backend
+        tb = sessions.thread_backend(thread) if thread else None
+        if thread and tb and tb != self.backend:  # a thread of another backend
             self.ev("thread_dropped", f"the task's thread belongs to the other backend: {self.backend} starts fresh")
-            thread = None
+            thread, why = None, {"reason": "other_backend"}
             images, prompt = self.build(full=True)
         if self.backend == "codex":  # which account: the thread's own while it has room
             holder = accounts.owner(thread) if thread else None
@@ -300,12 +330,14 @@ class Turn:
             if thread and holder and holder != self.account:
                 self.ev("account_switch", f"account {holder} can't take this request now (nearly out, or its plan lacks the model): "
                         f"continuing on account {self.account} (fresh)")
-                thread = None
+                thread, why = None, {"reason": "account_switch"}
                 images, prompt = self.build(full=True)
             sub = self.plan_model()  # a model this account's plan refused earlier
             if sub:
                 self.model = sub
-        mode = "fresh" if not thread else "resume·anchor" if via else "resume"
+        mode = "fresh" if not thread else "resume·rekey" if via == "rekey" else "resume·anchor" if via else "resume"
+        if self.keep_meta is not None and self.msgs and (not thread or via == "rekey"):
+            self.note_start(thread, why)
         ok, status = False, "error"
         try:
             try:
@@ -324,7 +356,7 @@ class Turn:
                     if not fb:
                         raise
                     # retry this same request on the fallback; later requests go there directly for 15 min
-                    name = "Claude" if self.backend == "claude" else "Codex"
+                    name = {"claude": "Claude", "agy": "Antigravity"}.get(self.backend, "Codex")
                     store.kv_set("limited:" + self.backend, time.time() + 900)
                     why = "is signed out" if isinstance(e, SignedOut) else "usage limit reached"
                     msg = f"{name} {why}: {roles.LABEL.get(self.role, self.role)} switched to {fb}"
@@ -353,10 +385,15 @@ class Turn:
             status = "limit"
             when = f" — resets at {e.resets}" if e.resets else ""
             self.ev("usage_limit", str(e)[:200], "error")
-            name = "Claude" if self.backend == "claude" else "Codex"
+            name = {"claude": "Claude", "agy": "Antigravity"}.get(self.backend, "Codex")
             if isinstance(e, SignedOut) and self.backend == "claude":
-                return {"role": "assistant", "content": "⚠️ Claude Code is signed out. In Terminal run `claude`, then "
+                home = self.cfg.get("claude_config_dir")  # a second account's profile: plain `claude` would open the other one
+                how = f"`CLAUDE_CONFIG_DIR={home} claude`" if home else "`claude`"
+                return {"role": "assistant", "content": f"⚠️ Claude Code is signed out. In Terminal run {how}, then "
                         "`/login`. Nothing was done."}, "stop"
+            if isinstance(e, SignedOut) and self.backend == "agy":
+                return {"role": "assistant", "content": "⚠️ Antigravity (`agy`) is signed out. In Terminal run "
+                        "`agy login`. Nothing was done."}, "stop"
             if isinstance(e, SignedOut):
                 return {"role": "assistant", "content": "⚠️ Codex could not authenticate the account. Open the "
                         "OS3 Router app → Accounts → Sign in again. Nothing was done."}, "stop"
@@ -377,11 +414,23 @@ class Turn:
             raise EngineError(str(e)) from e
         finally:
             if self.tracked:  # success stores the thread; failure drops it (next turn starts fresh)
-                sessions.done(self.task, self.tid, self.msgs, ok, getattr(self, "_reply", None) if ok else None)
+                sessions.done(self.task, self.tid, self.msgs, ok, getattr(self, "_reply", None) if ok else None, self.keep_meta)
             if status != "error":
                 store.request_end(self.rid, status=status, mode=mode + ("·fallback" if self.fell_back and mode != "fallback" else ""),
                                   imgs=len(images.files), model=self.model, first_ts=self.first_out, **self._result_fields())
             self.capture(prompt, getattr(self, "_raw", None))
+
+    def note_start(self, thread, why):
+        """Why a chat or worker step starts fresh, or which session it continued under a new key: reasons, sizes and
+        hashes only, never message content."""
+        sys_text = sessions.sys_text(self.msgs)
+        data = dict(why, role=self.role, msgs=len(self.msgs), sys_chars=len(sys_text), sys=sessions.h(sys_text)[:8],
+                    first=sessions.h(self.msgs[1])[:8] if len(self.msgs) > 1 else None, tools=len(self.tools))
+        if thread:
+            self.ev("session_rekey", f"continued {why.get('from')} under a new key ({why.get('was')}), "
+                    f"{why.get('new_messages')} new messages", data=data)
+        else:
+            self.ev("fresh_reason", f"{why.get('reason', 'unknown')}: {len(self.msgs)} messages", data=data)
 
     def corrections(self, raw, prompt, images):
         # Sent text is committed: another model call can stall its stream and

@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Stand-in for Claude Code's `claude -p` (stream-json in and out), for tests of many chats at once.
+It marks itself as running in FAKE_CLAUDE_DIR, waits until FAKE_CLAUDE_WANT of them run at the same time
+(or 20 s), then answers with how many it saw."""
+import json, os, sys, time
+
+a = sys.argv[1:]
+if "--help" in a:
+    print("Usage: claude [options]\n  --model <model>\n  --effort <level>\n  --json-schema <schema>\n  --no-session-persistence")
+    sys.exit(0)
+sys.stdin.read()
+d, want = os.environ["FAKE_CLAUDE_DIR"], int(os.environ.get("FAKE_CLAUDE_WANT", "1"))
+me = os.path.join(d, f"run-{os.getpid()}")
+open(me, "w").close()
+print(json.dumps({"type": "system", "subtype": "init", "session_id": f"fake-{os.getpid()}"}), flush=True)
+go = os.path.join(d, "go")
+seen, end = 0, time.time() + 20
+while time.time() < end:
+    seen = max(seen, len([f for f in os.listdir(d) if f.startswith("run-")]))
+    if seen >= want:  # everyone is here: tell the others, who may have counted a moment too early
+        with open(go + f".{os.getpid()}", "w") as f:
+            f.write(str(seen))
+        os.replace(f.name, go)
+        time.sleep(0.3)
+        break
+    if os.path.exists(go):
+        with open(go) as f:
+            seen = max(seen, int(f.read() or 0))
+        break
+    time.sleep(0.05)
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": f"together:{seen}",
+                  "usage": {"input_tokens": 10, "output_tokens": 2}}), flush=True)
+try:
+    os.unlink(me)
+except OSError:
+    pass
