@@ -163,10 +163,11 @@ def _limits(rl):
 
 
 def run(cfg, prompt, model, schema=None, alive=lambda: True, images=(), resume=None, keep=False, role=None, on_text=None,
-        account=None, image_gen=False):
-    """-> (text, usage, thread, rate_limits). Raises ClientGone, CodexHung, UsageLimit, RuntimeError."""
+        account=None, image_gen=False, on_item=None):
+    """-> (text, usage, thread, rate_limits). Raises ClientGone, CodexHung, UsageLimit, RuntimeError.
+    `on_item` gets every finished item of the turn (images.py reads the generated image from them)."""
     kw = dict(schema=schema, alive=alive, images=images, resume=resume, keep=keep, role=role, on_text=on_text,
-              account=account, image_gen=image_gen)
+              account=account, image_gen=image_gen, on_item=on_item)
     try:
         return _run(cfg, prompt, model, **kw)
     except RuntimeError as e:
@@ -179,7 +180,7 @@ def run(cfg, prompt, model, schema=None, alive=lambda: True, images=(), resume=N
 
 
 def _run(cfg, prompt, model, schema=None, alive=lambda: True, images=(), resume=None, keep=False, role=None, on_text=None,
-         account=None, image_gen=False):
+         account=None, image_gen=False, on_item=None):
     os.makedirs(WORKDIR, exist_ok=True)
     slug, effort = split_model(model, cfg["effort"])
     tmp = []
@@ -228,6 +229,8 @@ def _run(cfg, prompt, model, schema=None, alive=lambda: True, images=(), resume=
                     # stalled turn "alive" for 10 minutes once, until OS3 gave up on the worker
                     if meth.startswith(("item/", "turn/")) or meth == "thread/tokenUsage/updated":
                         last = now
+                    if on_item and meth == "item/completed":
+                        on_item(p.get("item") or {})
                     if meth == "item/agentMessage/delta":
                         deltas.append(p.get("delta", ""))
                         if on_text:

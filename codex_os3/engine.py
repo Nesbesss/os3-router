@@ -7,7 +7,7 @@ main codex call (resumed session when possible, one fresh retry on failure/hang)
   -> tool-call repair (JSON, node ids, dlam scripts, missing feed_image)."""
 import json, os, time, uuid
 
-from . import accounts, appserver, claude_runner, codex_runner, config, notify, platform_util, prompt as P, repair, roles, sessions, store
+from . import accounts, agy_runner, appserver, claude_runner, codex_runner, config, notify, platform_util, prompt as P, repair, roles, sessions, store
 from .codex_runner import ClientGone, CodexHung, SignedOut, UsageLimit
 
 
@@ -187,7 +187,8 @@ class Turn:
     fresh_sys = None  # Claude: a new session's --append-system-prompt (prompt.preamble), set by build(full=True)
 
     def codex(self, prompt, images=(), resume=None, keep=False, stream=False):
-        runner, extra = (claude_runner if self.backend == "claude" else codex_runner), {}
+        runner = agy_runner if self.backend == "agy" else claude_runner if self.backend == "claude" else codex_runner
+        extra = {}
         if self.backend == "codex":
             if self.account is not None and self.account not in accounts.all_accounts():
                 raise SignedOut("This Codex account was removed from the router. Add an account under Accounts.")
@@ -318,7 +319,8 @@ class Turn:
             if self.tracked:
                 sessions.done(self.task, None, self.msgs, False)
             raise EngineError("no messages")
-        if thread and (accounts.owner(thread) if self.backend == "claude" else sessions.is_claude(thread)):  # a thread of the other backend
+        tb = sessions.thread_backend(thread) if thread else None
+        if thread and tb and tb != self.backend:  # a thread of another backend
             self.ev("thread_dropped", f"the task's thread belongs to the other backend: {self.backend} starts fresh")
             thread, why = None, {"reason": "other_backend"}
             images, prompt = self.build(full=True)
@@ -354,7 +356,7 @@ class Turn:
                     if not fb:
                         raise
                     # retry this same request on the fallback; later requests go there directly for 15 min
-                    name = "Claude" if self.backend == "claude" else "Codex"
+                    name = {"claude": "Claude", "agy": "Antigravity"}.get(self.backend, "Codex")
                     store.kv_set("limited:" + self.backend, time.time() + 900)
                     why = "is signed out" if isinstance(e, SignedOut) else "usage limit reached"
                     msg = f"{name} {why}: {roles.LABEL.get(self.role, self.role)} switched to {fb}"
@@ -383,12 +385,15 @@ class Turn:
             status = "limit"
             when = f" — resets at {e.resets}" if e.resets else ""
             self.ev("usage_limit", str(e)[:200], "error")
-            name = "Claude" if self.backend == "claude" else "Codex"
+            name = {"claude": "Claude", "agy": "Antigravity"}.get(self.backend, "Codex")
             if isinstance(e, SignedOut) and self.backend == "claude":
                 home = self.cfg.get("claude_config_dir")  # a second account's profile: plain `claude` would open the other one
                 how = f"`CLAUDE_CONFIG_DIR={home} claude`" if home else "`claude`"
                 return {"role": "assistant", "content": f"⚠️ Claude Code is signed out. In Terminal run {how}, then "
                         "`/login`. Nothing was done."}, "stop"
+            if isinstance(e, SignedOut) and self.backend == "agy":
+                return {"role": "assistant", "content": "⚠️ Antigravity (`agy`) is signed out. In Terminal run "
+                        "`agy login`. Nothing was done."}, "stop"
             if isinstance(e, SignedOut):
                 return {"role": "assistant", "content": "⚠️ Codex could not authenticate the account. Open the "
                         "OS3 Router app → Accounts → Sign in again. Nothing was done."}, "stop"

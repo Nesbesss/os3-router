@@ -463,6 +463,21 @@ class Roles(unittest.TestCase):
         self.assertEqual(roles.pick(bg, "background", "gpt-6-luna"), "gpt-6-luna-low")
         self.assertEqual(roles.pick(bg, "background", "gpt-6-luna", images=True), "gpt-6-sol-low")  # OS3's image check
 
+    def test_pick_agent_alias(self):
+        from codex_os3 import roles
+        cfg = {"model": "gpt-6-luna", "effort": "medium", "role_routing": True,
+               "roles": {"chat": {"model": "gpt-6-luna", "effort": "high"},
+                         "worker": {"model": "gpt-6-sol", "effort": "high"},
+                         "background": {"model": "gpt-6-luna", "effort": "low"}},
+               "model_aliases": {"os3-router-flux": {"chat": {"model": "gpt-6-astra", "effort": "high"},
+                                                     "worker": {"model": "gpt-6-astra", "effort": "high"}}}}
+        self.assertEqual(roles.pick(cfg, "worker", "os3-router-flux"), "gpt-6-astra-high")
+        self.assertEqual(roles.pick(cfg, "chat", "os3-router-flux"), "gpt-6-astra-high")
+        self.assertEqual(roles.pick(cfg, "background", "os3-router-flux"), "gpt-6-luna-low")  # not in the alias
+        self.assertEqual(roles.pick(cfg, "worker", "os3-router"), "gpt-6-sol-high")
+        self.assertEqual(roles.pick(cfg, "worker", "os3-router-helix"), "gpt-6-sol-high")  # not an alias
+        self.assertEqual(roles.pick(dict(cfg, role_routing=False), "worker", "os3-router-flux"), "gpt-6-luna")
+
     def test_split_effort(self):
         from codex_os3.codex_runner import split_model
         self.assertEqual(split_model("gpt-6-sol-ultra", "medium"), ("gpt-6-sol", "ultra"))

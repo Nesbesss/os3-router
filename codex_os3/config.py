@@ -1,5 +1,5 @@
 """Settings live in ~/.codex-os3/config.json; env vars override (CODEX_OS3_<KEY>)."""
-import json, os, secrets, threading
+import ipaddress, json, os, secrets, threading
 
 HOME = os.path.expanduser(os.environ.get("CODEX_OS3_HOME", "~/.codex-os3"))
 PATH = os.path.join(HOME, "config.json")
@@ -7,6 +7,10 @@ PATH = os.path.join(HOME, "config.json")
 DEFAULTS = {
     "port": 11435,            # 11434 is Ollama's
     "bind": "127.0.0.1",      # rabbit relays via the local rabbit-agent; set 0.0.0.0 for remote use
+    "lan_bind": "",           # a second address to listen on as well (e.g. 0.0.0.0), only while allow_from is set: the
+                              # loopback "bind" stays as it is, so OS3's tunnel and reloads keep working unchanged
+    "allow_from": [],         # networks (CIDRs, e.g. 192.168.1.0/24) besides this machine that may connect; both ends
+                              # of a connection must be inside them, so other interfaces (VPNs) stay closed. [] = any
     "api_key": "",
     "model": "gpt-6-luna",
     "models": ["gpt-6-luna", "gpt-6-sol", "gpt-6-astra"],  # extra ids for /v1/models; the rest comes from Codex
@@ -21,6 +25,7 @@ DEFAULTS = {
     "codex_bin": "",          # absolute path to codex (services often lack the user's PATH)
     "claude_bin": "",         # same for Claude Code (only needed when a role uses a Claude model)
     "claude_config_dir": "",  # which Claude Code profile (account) to use, e.g. ~/.claude-work; empty = Claude Code's default
+    "agy_bin": "",            # absolute path to agy (Antigravity CLI, only needed when a role uses a Gemini/Antigravity model)
     "max_codex": 8,           # model calls at once (chats, workers and background together), 1-100: each one is a
                               # Claude Code process of about 250 MB, or a thread in the one long-running Codex
     "min_free_mb": 600,       # memory that must stay free before a 4th, 5th… model process starts (0 = don't look):
@@ -44,6 +49,8 @@ DEFAULTS = {
     "stream_chat": True,      # appserver only (Mac/Linux, Codex): the main chat's answer goes to OS3 as it's written, not when done
     "compact_tokens": 0,      # prototype: codex summarizes a task's history above this many tokens (0 = its default)
     "fallback": {},           # role -> {model, effort} used while the role's subscription is at its limit
+    "model_aliases": {},      # extra model id -> {role: {model, effort}}: an OS3 agent set to that id gets these
+                              # models for the roles listed; every other role (and every other id) keeps "roles"
     "share_reports": None,    # anonymous problem reports to the developer: None = not asked yet
     "agents_url": "https://os3.rabbit.tech",  # the OS3 server whose agents (rabbits) the Agents page manages
     "agents_token": "",       # the OS3 sign-in token the Agents page acts with; empty = the page is off. Never shown.
@@ -99,6 +106,27 @@ def ensure_key():
     if not cfg["api_key"]:
         cfg = save({"api_key": new_key()})
     return cfg
+
+
+def allowed_addr(cfg, addr):
+    """May an address take part in a connection? This machine's loopback always; otherwise only inside allow_from
+    (empty: anything, the old behaviour)."""
+    nets = cfg.get("allow_from") or []
+    try:
+        ip = ipaddress.ip_address(str(addr).split("%")[0])
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    if ip.is_loopback or not nets:
+        return True
+    for n in nets:
+        try:
+            if ip in ipaddress.ip_network(str(n), strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def new_key():

@@ -52,13 +52,14 @@ def requested_effort(body):
 
 
 CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]  # what `claude --effort` accepts
+AGY_EFFORTS = ["low", "medium", "high", "xhigh"]  # what `agy --model <slug>-<effort>` accepts
 
 
 def fit_effort(model, effort):
     """The nearest effort this model supports (e.g. OS3's "minimal" or "none" on a Claude model -> "low").
-    A Claude model that isn't listed (a newer one) gets the CLI's levels, so no effort can reach its name."""
-    m = next((x for x in all_codex_models() + CLAUDE if x["slug"] == model), None)
-    efforts = m["efforts"] if m else CLAUDE_EFFORTS if backend(model) == "claude" else None
+    A Claude/Antigravity model that isn't listed gets its CLI's levels, so no effort can reach its name."""
+    m = next((x for x in all_codex_models() + CLAUDE + AGY if x["slug"] == model), None)
+    efforts = m["efforts"] if m else (CLAUDE_EFFORTS if backend(model) == "claude" else AGY_EFFORTS if backend(model) == "agy" else None)
     if not efforts or effort in efforts:
         return effort
     if effort not in EFFORT_ORDER:  # a hand-edited config value
@@ -68,11 +69,14 @@ def fit_effort(model, effort):
 
 
 def runnable(cfg, model):
-    """A Claude model can't run without Claude Code (uninstalled since it was chosen, or settings copied from
-    another machine): use the Codex default instead of failing every request of that role."""
-    if backend(model) != "claude" or claude_installed(cfg):
-        return model
-    return cfg["model"] if backend(cfg["model"]) == "codex" else FALLBACK[0]["slug"]
+    """A Claude or Antigravity model can't run without its CLI (uninstalled since it was chosen, or settings
+    copied from another machine): use the Codex default instead of failing every request of that role."""
+    b = backend(model)
+    if b == "claude" and not claude_installed(cfg):
+        return cfg["model"] if backend(cfg["model"]) == "codex" else FALLBACK[0]["slug"]
+    if b == "agy" and not agy_installed(cfg):
+        return cfg["model"] if backend(cfg["model"]) == "codex" else FALLBACK[0]["slug"]
+    return model
 
 
 def _effort(cfg, role, own, os3_effort):
@@ -91,6 +95,9 @@ def pick(cfg, role, requested, os3_effort=None, images=False):
     routing off, from the model id OS3 sends); the effort from the app's settings (see _effort)."""
     if requested == ROUTER_MODEL:  # the neutral id: no model of its own
         requested = None
+    alias = (cfg.get("model_aliases") or {}).get(requested) if requested else None
+    if isinstance(alias, dict):  # an agent's own id (e.g. os3-router-flux): its roles below, no model of its own
+        requested = None
     if not cfg.get("role_routing", True):
         model = runnable(cfg, requested or cfg["model"])
         if codex_split(model)[1] is None:
@@ -98,6 +105,8 @@ def pick(cfg, role, requested, os3_effort=None, images=False):
             return f"{model}-{fit_effort(model, effort)}" if effort else model
         return model
     r = (cfg.get("roles") or {}).get(role) or {}
+    if isinstance(alias, dict) and isinstance(alias.get(role), dict) and alias[role].get("model"):
+        r = alias[role]  # only the roles the alias names; the others keep the global role settings
     model = r.get("model") or requested or cfg["model"]
     if images and role == "background":  # e.g. OS3's image check (name 4 colour bands): the small model
         model = ((cfg.get("roles") or {}).get("worker") or {}).get("model") or model  # misread it, then OS3 asked for another provider
@@ -119,8 +128,10 @@ def codex_split(model):
 
 
 def backend(model):
-    """"claude" for Claude models (run through Claude Code), else "codex"."""
+    """"agy" for Gemini/Antigravity models, "claude" for Claude Code models, else "codex"."""
     m = (model or "").lower()
+    if m.startswith(("gemini-", "agy-")):
+        return "agy"
     return "claude" if m.startswith("claude") or m.split("-")[0] in ("sonnet", "opus", "haiku", "fable") else "codex"
 
 
@@ -135,9 +146,10 @@ FALLBACK = [
 
 
 def available_models(home=None):
-    """The Codex models plus, when Claude Code is installed, the Claude ones. No home: every Codex account's
-    models (an account on a paid plan has models the Free one doesn't); a home: just that account's."""
-    return (codex_models(home) if home else all_codex_models()) + (CLAUDE if claude_installed() else [])
+    """The Codex models plus Claude (when Claude Code is installed) and Antigravity (when agy is installed)."""
+    return ((codex_models(home) if home else all_codex_models())
+            + (CLAUDE if claude_installed() else [])
+            + (AGY if agy_installed() else []))
 
 
 def account_models(home):
@@ -287,6 +299,10 @@ _E = ["low", "medium", "high", "xhigh", "max"]
 # What Claude Code 2.1 runs (checked against the CLI: every id below is accepted by `claude --model`).
 # context = the model's context window as Claude Code reports it.
 CLAUDE = [
+    {"slug": "claude-sonnet-5-6", "name": "Claude Sonnet 5.6", "description": "Claude Code · requires version 2.1.354 or later.",
+     "efforts": _E, "default_effort": "medium", "backend": "claude", "context": 1000000},
+    {"slug": "claude-opus-5-6", "name": "Claude Opus 5.6", "description": "Claude Code · requires version 2.1.354 or later.",
+     "efforts": _E, "default_effort": "medium", "backend": "claude", "context": 1000000},
     {"slug": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "description": "Claude Code · fast and capable; the best balance.",
      "efforts": _E, "default_effort": "medium", "backend": "claude", "context": 1000000},
     {"slug": "claude-haiku-5-5", "name": "Claude Haiku 5.5", "description": "Claude Code · fastest and lightest.",
@@ -304,14 +320,62 @@ CLAUDE = [
 ]
 
 
+AGY_DIRS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "~/.gemini/antigravity-cli/bin")
+
+
+def agy_path(cfg=None):
+    """Antigravity CLI (`agy`): saved path, else PATH, else usual install folders. None = not installed."""
+    if cfg is None:
+        from . import config
+        cfg = config.load()
+    p = cfg.get("agy_bin")
+    if p and os.path.exists(p):
+        return p
+    p = shutil.which("agy")
+    if p:
+        return p
+    for d in AGY_DIRS:
+        for name in ("agy", "agy.exe"):
+            f = os.path.normpath(os.path.join(os.path.expanduser(d), name))
+            if os.path.isfile(f):
+                return f
+    return cfg.get("agy_bin") or None
+
+
+def agy_installed(cfg=None):
+    return bool(agy_path(cfg))
+
+
+def agy_home():
+    return os.path.expanduser("~/.gemini/antigravity-cli")
+
+
+AGY = [
+    {"slug": "gemini-helium", "name": "Gemini Helium", "description": "Google Antigravity · fast, high-efficiency Gemini model.",
+     "efforts": ["low", "medium", "high", "xhigh"], "default_effort": "high", "backend": "agy", "context": 1000000},
+    {"slug": "gemini-4-neon", "name": "Gemini Neon", "description": "Google Antigravity · flagship Gemini reasoning model (Pro/Ultra).",
+     "efforts": ["low", "medium", "high", "xhigh"], "default_effort": "high", "backend": "agy", "context": 1000000},
+    {"slug": "gemini-4-carbon", "name": "Gemini Carbon", "description": "Google Antigravity · frontier Gemini model (Pro/Ultra).",
+     "efforts": ["low", "medium", "high"], "default_effort": "medium", "backend": "agy", "context": 1000000},
+    {"slug": "gemini-4-hydrogen", "name": "Gemini Hydrogen", "description": "Google Antigravity · lightweight Gemini model.",
+     "efforts": ["low", "medium", "high", "xhigh"], "default_effort": "high", "backend": "agy", "context": 1000000},
+    {"slug": "agy-claude-opus-5-5", "name": "Claude Opus 5.5 (Antigravity)", "description": "Google Antigravity · Claude Opus 5.5 on your Google plan.",
+     "efforts": ["low", "medium", "high"], "default_effort": "medium", "backend": "agy", "context": 1000000},
+    {"slug": "agy-claude-sonnet-5-5", "name": "Claude Sonnet 5.5 (Antigravity)", "description": "Google Antigravity · Claude Sonnet 5.5 on your Google plan.",
+     "efforts": ["low", "medium", "high"], "default_effort": "medium", "backend": "agy", "context": 1000000},
+]
+
+
 def context_window(cfg, model=None):
     """The context window to tell OS3 for a model id. With per-role models on, the id OS3 uses doesn't decide
     which model answers, so every id gets the smallest window among the models the roles (and their fallbacks)
     really use: OS3 must never plan for more room than the model that ends up serving the call has. Never more
     than `max_context`: today's models take up to a million tokens, and OS3 uses the room it is told about."""
-    sizes = {m["slug"]: m["context"] for m in all_codex_models() + CLAUDE if m.get("context")}
+    sizes = {m["slug"]: m["context"] for m in all_codex_models() + CLAUDE + AGY if m.get("context")}
     if cfg.get("role_routing", True):
         used = [(r or {}).get("model") for r in list((cfg.get("roles") or {}).values()) + list((cfg.get("fallback") or {}).values())]
+        used += [r.get("model") for a in (cfg.get("model_aliases") or {}).values() if isinstance(a, dict)
+                 for r in a.values() if isinstance(r, dict)]
         known = [sizes[m] for m in used if m in sizes]
         size = min(known) if known else None
     else:

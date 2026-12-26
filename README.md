@@ -154,6 +154,13 @@ worker uses **Codex's built-in image generation** and hands the file to OS3, whi
 - If the model makes the image but forgets to hand it over, the router hands it over itself
 - Switch it off with `codex_images: false`; with a Claude model as worker, OS3's own image tool is used
 
+**As an image provider.** The router also serves OpenAI's image API: `POST /v1/images/generations` and
+`POST /v1/images/edits` (multipart or JSON), with the same API key and the model id `codex-image`. That is the
+router's own name: Codex doesn't say which image model it uses. It returns one PNG per request as `b64_json`.
+`size` is a wish that goes into the prompt, `quality` has no effect, and masks, `n` above 1, streaming, links and
+other output formats get a clear error. At the usage limit, or signed out, the request fails: nothing else makes
+the image instead. `codex-image` can't chat.
+
 OS3 also checks whether the model can **see** images before a worker may use screenshots (it asks for the
 colours of four bands in a test picture, the *"Understand images"* card if it fails). The router answers that
 check with your worker model, so browser and computer use work without an extra provider.

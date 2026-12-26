@@ -278,19 +278,38 @@ def done(k, thread, messages, ok, reply=None, tools=None):
 
 
 def rollout_files(thread):
-    """A session's transcript files: codex rollouts or Claude Code session logs."""
-    from . import accounts, roles  # every Codex account keeps its own sessions; Claude Code: the chosen profile's
+    """A session's transcript files: codex rollouts, Claude Code session logs, or Antigravity conversation DBs."""
+    from . import accounts, roles
     claude = roles.claude_home()
+    agy = os.path.join(roles.agy_home(), "conversations", f"{thread}.db")
     return ([f for a in accounts.all_accounts() for f in
              glob.glob(os.path.join(accounts.home(a), "sessions", "**", f"rollout-*{thread}.jsonl"), recursive=True)]
-            + glob.glob(os.path.join(claude, "projects", "*", f"{thread}.jsonl")))
+            + glob.glob(os.path.join(claude, "projects", "*", f"{thread}.jsonl"))
+            + ([agy] if os.path.isfile(agy) else []))
 
 
 def is_claude(thread):
-    """True when this thread is a Claude Code session (not a Codex thread): a task that moved from one backend
-    to the other (fallback, a changed model) must start fresh, not `resume` an id the other CLI doesn't know."""
+    """True when this thread is a Claude Code session."""
     from . import roles
     return bool(glob.glob(os.path.join(roles.claude_home(), "projects", "*", f"{thread}.jsonl")))
+
+
+def is_agy(thread):
+    """True when this thread is an Antigravity (`agy`) conversation."""
+    from . import roles
+    return os.path.isfile(os.path.join(roles.agy_home(), "conversations", f"{thread}.db"))
+
+
+def thread_backend(thread):
+    """Which backend owns `thread` on disk ("claude", "agy", "codex"), or None if unknown."""
+    from . import accounts
+    if is_claude(thread):
+        return "claude"
+    if is_agy(thread):
+        return "agy"
+    if accounts.owner(thread):
+        return "codex"
+    return None
 
 
 def sweep():

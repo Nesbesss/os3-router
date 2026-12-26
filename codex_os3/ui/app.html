@@ -465,7 +465,7 @@ VIEWS.home = {async draw() {
       ${h.btn ? `<button class="btn primary big" data-go="${h.btn[1]}">${h.btn[0]}</button>` : ""}</div>
     ${speedCard(spd)}
     <div class="grid">
-      ${(subs.length ? subs : [["codex", {}]]).map(([b, L]) => `<div class="card"><h2>${b === "claude" ? "Claude subscription" : b.startsWith("codex:") ? "ChatGPT · account " + esc(b.slice(6)) : "ChatGPT subscription"}</h2><div class="rings">${rings(L)}</div></div>`).join("")}
+      ${(subs.length ? subs : [["codex", {}]]).map(([b, L]) => `<div class="card"><h2>${b === "claude" ? "Claude subscription" : b === "agy" ? "Google Antigravity" : b.startsWith("codex:") ? "ChatGPT · account " + esc(b.slice(6)) : "ChatGPT subscription"}</h2><div class="rings">${rings(L)}</div></div>`).join("")}
       <div class="card"><h2>Today</h2><div class="bignum">${fmtN(today.total.i)}</div><div class="muted">tokens read · ${today.total.n} requests from OS3 · ${fmtN(today.total.o)} written</div>
         <div style="margin-top:14px">${(today.by_role || []).filter(r => ROLE[r.role]).map(r => `<div class="mrow"><span><span class="chip ${r.role}">${ROLE[r.role][0]}</span></span><span class="muted">${fmtN(r.i)} · ${r.n} calls</span></div>`).join("")}</div></div>
     </div>
@@ -481,7 +481,7 @@ VIEWS.home = {async draw() {
 // ---------------------------------------------------------------- models
 VIEWS.models = {static: true, async draw() {
   [CFG, MODELS] = await Promise.all([api("config"), api("models")]);
-  const opts = (sel, none) => (none ? `<option value="">${none}</option>` : "") + (sel && !MODELS.some(m => m.slug === sel) ? `<option value="${esc(sel)}" selected>${esc(sel)} (not available here)</option>` : "") + ["codex", "claude"].map(b => { const ms = MODELS.filter(m => (m.backend || "codex") === b); return ms.length ? `<optgroup label="${b === "claude" ? "Claude (Claude Code)" : "ChatGPT (Codex)"}">${ms.map(m => `<option value="${esc(m.slug)}" ${m.slug === sel ? "selected" : ""}>${esc(m.name)}${m.only ? " (" + m.only.map(a => a === "main" ? "main account" : "account " + a).join(", ") + " only)" : ""}</option>`).join("")}</optgroup>` : ""; }).join("");
+  const opts = (sel, none) => (none ? `<option value="">${none}</option>` : "") + (sel && !MODELS.some(m => m.slug === sel) ? `<option value="${esc(sel)}" selected>${esc(sel)} (not available here)</option>` : "") + ["codex", "claude", "agy"].map(b => { const ms = MODELS.filter(m => (m.backend || "codex") === b); return ms.length ? `<optgroup label="${b === "claude" ? "Claude (Claude Code)" : b === "agy" ? "Google (Antigravity)" : "ChatGPT (Codex)"}">${ms.map(m => `<option value="${esc(m.slug)}" ${m.slug === sel ? "selected" : ""}>${esc(m.name)}${m.only ? " (" + m.only.map(a => a === "main" ? "main account" : "account " + a).join(", ") + " only)" : ""}</option>`).join("")}</optgroup>` : ""; }).join("");
   const on = CFG.role_routing !== false;
   const cx = await api("codex/latest").catch(() => null);
   const hasClaude = MODELS.some(m => m.backend === "claude"), CL = hasClaude ? await api("claude").catch(() => null) : null;

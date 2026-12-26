@@ -85,7 +85,17 @@ def engine_step(cfg):
                         (f" in the profile the router uses ({k.get('home')}). Pick another account in the app under "
                          f"Models, or open a terminal and run `CLAUDE_CONFIG_DIR={k.get('home')} claude`, then type /login."
                          if other else ". Open a terminal, run `claude`, then type /login and follow the steps."))
-    who = f"Claude Code, logged in{' as ' + k['email'] if uses_claude and k.get('email') else ''}" if uses_claude else ""
+    parts = []
+    if uses_claude:
+        parts.append(f"Claude Code, logged in{' as ' + k['email'] if k.get('email') else ''}")
+    if "agy" in need:
+        g = ui_api.agy_info(cfg)
+        if not g["path"]:
+            return dict(step, state="error", detail="A role uses Antigravity, but `agy` isn't installed on this machine.")
+        if not g["logged_in"]:
+            return dict(step, state="error", detail="Antigravity (`agy`) isn't logged in. Open a terminal and run `agy login`.")
+        parts.append(f"Antigravity, logged in{' as ' + g['email'] if g.get('email') else ''}")
+    who = " · ".join(parts)
     if "codex" not in need:
         return dict(step, state="ok", detail=who)
     c = ui_api.codex_info(cfg)

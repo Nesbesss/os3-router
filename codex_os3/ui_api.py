@@ -8,7 +8,7 @@ from .platform_util import pid_alive
 J = "application/json"
 EDITABLE = {"model", "effort", "bind", "port", "captures", "retention_days", "jev_key",
             "webhook", "watchdog", "restart_agent", "auto_update", "no_sleep", "fallback", "share_reports",
-            "claude_bin", "claude_config_dir", "os3_effort", "engine", "stream_chat", "compact_tokens", "codex_images",
+            "claude_bin", "claude_config_dir", "agy_bin", "os3_effort", "engine", "stream_chat", "compact_tokens", "codex_images",
             "max_codex", "min_free_mb", "max_images", "max_context", "role_routing", "roles"}
 
 
@@ -43,7 +43,7 @@ _cache = {}
 def cached(fn):
     """CLI checks spawn processes; the setup page polls, so reuse a result for 20 s."""
     def wrap(cfg=None, fresh=False):
-        k = (fn.__name__, (cfg or {}).get("codex_bin"), (cfg or {}).get("claude_bin"), (cfg or {}).get("claude_config_dir"))
+        k = (fn.__name__, (cfg or {}).get("codex_bin"), (cfg or {}).get("claude_bin"), (cfg or {}).get("claude_config_dir"), (cfg or {}).get("agy_bin"))
         hit = _cache.get(k)
         if not fresh and hit and time.time() - hit[0] < 20:
             return hit[1]
@@ -136,6 +136,32 @@ def uses_claude(cfg):
     return any(roles.backend(m) == "claude" for m in models + [cfg["model"]])
 
 
+def uses_agy(cfg):
+    models = [r.get("model") for r in (cfg.get("roles") or {}).values()] if cfg.get("role_routing", True) else []
+    return any(roles.backend(m) == "agy" for m in models + [cfg["model"]])
+
+
+@cached
+def agy_info(cfg=None):
+    from . import agy_runner
+    b = platform_util.native_bin(roles.agy_path(cfg))
+    info = {"path": b, "logged_in": None, "detail": "", "email": ""}
+    if not b:
+        return info
+    try:
+        s = subprocess.run([b, "login", "--status"], capture_output=True, text=True, timeout=15, cwd=config.HOME,
+                           env=agy_runner.environ(b, cfg), **platform_util.no_window_kwargs())
+        txt = (s.stdout + " " + s.stderr).strip()
+        info["logged_in"] = s.returncode == 0 and "signed in" in txt.lower()
+        info["detail"] = txt[:200]
+        m = re.search(r"signed in as\s+(\S+@\S+)", txt, re.I)
+        if m:
+            info["email"] = m.group(1).rstrip(".,)")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return info
+
+
 def doctor(cfg):
     c = codex_info(cfg)
     a = os3.status()
@@ -143,12 +169,18 @@ def doctor(cfg):
     extra = []
     if uses_claude(cfg):
         k = claude_info(cfg)
-        extra = [{"check": "Claude Code installed", "ok": bool(k["path"]),
-                  "detail": k["path"] or "see https://code.claude.com (a role uses a Claude model)"},
-                 {"check": "Claude Code logged in (your own account)", "ok": bool(k["logged_in"]),
-                  # (no email here: these checks travel in problem reports)
-                  "detail": (k["detail"] + (f" · profile {k['home']}" if cfg.get("claude_config_dir") else "")) if k["logged_in"]
-                  else "run: claude, then /login" + (f" (with CLAUDE_CONFIG_DIR={k['home']})" if cfg.get("claude_config_dir") else "")}]
+        extra += [{"check": "Claude Code installed", "ok": bool(k["path"]),
+                   "detail": k["path"] or "see https://code.claude.com (a role uses a Claude model)"},
+                  {"check": "Claude Code logged in (your own account)", "ok": bool(k["logged_in"]),
+                   # (no email here: these checks travel in problem reports)
+                   "detail": (k["detail"] + (f" · profile {k['home']}" if cfg.get("claude_config_dir") else "")) if k["logged_in"]
+                   else "run: claude, then /login" + (f" (with CLAUDE_CONFIG_DIR={k['home']})" if cfg.get("claude_config_dir") else "")}]
+    if uses_agy(cfg):
+        g = agy_info(cfg)
+        extra += [{"check": "Antigravity CLI (agy) installed", "ok": bool(g["path"]),
+                   "detail": g["path"] or "install Antigravity CLI (agy)"},
+                  {"check": "Antigravity CLI logged in (Google account)", "ok": bool(g["logged_in"]),
+                   "detail": "Google OAuth" if g["logged_in"] else "run: agy login"}]
     return extra + [
         {"check": "Codex CLI installed", "ok": bool(c["path"]) and not c.get("error"), "detail": c.get("error") or c["path"] or "npm i -g @openai/codex"},
         {"check": f"Codex CLI version ≥ {MIN_CODEX}", "ok": _ver(c["version"]) >= _ver(MIN_CODEX),

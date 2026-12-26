@@ -145,7 +145,7 @@
           sent = [];
           lastSync = Date.now();
           var b = rabbits.body, n = b && b.rabbits ? b.rabbits.length + 1 : null;
-          badge(out ? "signed out of OS3 in this tab: sign in again" : "connected" + (n ? " \u00b7 " + n + " agents" : ""), out);
+          badge(out ? "signed out of OS3 in this tab: sign in again" : "connected to " + ROUTER.replace(/^https?:\/\//, "") + (n ? " \u00b7 " + n + " agents" : ""), out);
           var work = ((r.body && r.body.writes) || []).slice(0, 20);
           again = work.length > 0;
           return work.reduce(function (p, w) {
@@ -217,11 +217,11 @@
 
   var api = {stop: stop, status: function () { return {text: text, mode: mode, paired: !!session}; }};
   window.__os3RouterBridge = api;
-  var code = CODE && CODE.charAt(0) !== "_" ? CODE : (prompt("OS3 Router bridge: the pairing code shown on the Agents page") || "").trim();
+  var code = CODE && CODE.charAt(0) !== "_" ? CODE : (prompt("OS3 Router bridge for " + ROUTER + "/agents: the pairing code shown on that page") || "").trim();
   if (!code) { window.__os3RouterBridge = null; return; }
   window.addEventListener("message", onMessage);
   window.addEventListener("pagehide", onHide);
-  badge("connecting\u2026", true);
+  badge("connecting to " + ROUTER + "\u2026", true);  // the router this bridge (or bookmark) was made for
   findPeer().then(function () {
     return call("pair", {code: code}).catch(function (e) {
       throw new Error(mode === "fetch" ? "this tab could not reach the router. Open " + ROUTER + "/agents, press Open OS3 " +
@@ -229,7 +229,7 @@
     });
   }).then(function (r) {
     if (r.status !== 200 || !r.body || !r.body.session) {
-      throw new Error((r.body && r.body.error) || "the router refused the pairing (HTTP " + r.status + ")");
+      throw new Error("the router at " + ROUTER + " says: " + ((r.body && r.body.error) || "pairing refused (HTTP " + r.status + ")"));
     }
     session = r.body.session;
     timer = setInterval(function () { sync(false); }, INTERVAL);

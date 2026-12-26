@@ -1,7 +1,18 @@
 # Changelog
 
-## 0.7.1 (2026-12-15)
-Built on 0.7.0. Fewer chats start over, new Claude sessions share more from the cache, and a new Agents page. Not released yet: there is no tag or GitHub release, so no router updates to it on its own.
+## 0.7.1 (2026-12-26)
+Built on 0.7.0. Fewer chats start over, new Claude sessions share more from the cache, a new Agents page, per-agent model aliases, LAN allowlisting, Claude 5.6 models, OpenAI-compatible image generation/edits, and a Google Antigravity (`agy`) backend. Not released yet: there is no tag or GitHub release, so no router updates to it on its own.
+
+**Google Antigravity (`agy`) backend**
+- **Run Gemini and Antigravity models on your Google subscription.** Added `agy_runner.py` supporting `gemini-helium`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, `agy-claude-opus-5-5`, and `agy-claude-sonnet-5-5` with session continuity (`--conversation`), per-turn token accounting, read-only workspace screenshot inspection, automatic cleanup of ephemeral background sessions, and middle-trimming for oversized fresh prompts.
+
+**OpenAI-compatible Image API**
+- **`/v1/images/generations` and `/v1/images/edits`.** Serves OS3's image requests through Codex's image generation (`images.py`), supporting JSON and multipart uploads.
+
+**Per-agent routing, LAN binding, and Claude 5.6**
+- **`model_aliases`:** route specific OS3 agent model IDs to their own per-role model/effort overrides while keeping global roles for everything else.
+- **`lan_bind` / `allow_from`:** optionally listen on a LAN interface while restricting access to allowed CIDRs.
+- **Claude 5.6:** added `claude-sonnet-5-6` and `claude-opus-5-6` to the Claude model catalog.
 
 **Chats keep their session (live on our ai-power router since 15 Dec)**
 - **A chat continues when OS3 changes its key.** OS3 rewrites a chat's system message between your turns, and sometimes its first message or the tool list. The router's session key is made from those, so most chat turns started a fresh session in the middle of a conversation and sent the whole conversation again, uncached. A chat or worker step with no session under its key now continues the session whose last reply is its newest answer (by tool-call ids, or a plain answer plus an earlier message both share).

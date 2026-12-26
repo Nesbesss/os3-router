@@ -139,7 +139,7 @@ def fetched():
 
 # -- origins ---------------------------------------------------------------------
 
-def via(path, origin, cfg):
+def via(path, origin, cfg, host=None):
     """Who calls a bridge route: "page" (the router's own page, or a program on this computer that sends no Origin),
     "os3" (the OS3 tab itself: exact origin, public routes only), or None = refuse."""
     if origin is None:
@@ -148,6 +148,10 @@ def via(path, origin, cfg):
         return "os3" if path in PUBLIC else None
     m = re.fullmatch(r"http://(localhost|127\.0\.0\.1|\[::1\]):(\d{1,5})", origin)
     if m and int(m.group(2)) == int(cfg.get("port") or 0):
+        return "page"
+    m = re.fullmatch(r"http://(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})", origin)  # opened by its LAN address
+    if m and cfg.get("allow_from") and host and origin == "http://" + host.strip() \
+            and int(m.group(2)) == int(cfg.get("port") or 0) and config.allowed_addr(cfg, m.group(1)):
         return "page"
     return None
 

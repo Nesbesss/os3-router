@@ -174,7 +174,7 @@ def idle_limit(cfg, effort, role=None):
     even at low effort they are silent for well over 90s while working normally. They get
     the longest limit; hang_max_s still caps the whole run."""
     mult = {"high": 2, "xhigh": 10 / 3, "max": 10 / 3, "ultra": 10 / 3}.get(effort, 1)
-    if role == "background":
+    if role in ("background", "image"):  # (an image is silent too while it is drawn)
         mult = max(mult, 10 / 3)
     return cfg["hang_idle_s"] * mult
 
@@ -310,10 +310,10 @@ def _supervise(cfg, cmd, prompt, alive, thread, cwd=None, final=None, env=None, 
             if line.startswith("{") and not answered.is_set():
                 out.append(line)
                 state["last"] = time.time()
-                if '"thread.started"' in line or not state["thread"] and '"session_id"' in line:
+                if '"thread.started"' in line or not state["thread"] and ('"session_id"' in line or '"conversation_id"' in line):
                     try:
                         e = json.loads(line)
-                        state["thread"] = e.get("thread_id") or e.get("session_id") or state["thread"]
+                        state["thread"] = e.get("thread_id") or e.get("session_id") or e.get("conversation_id") or state["thread"]
                     except ValueError:
                         pass
                 if final and final(line):

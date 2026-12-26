@@ -19,7 +19,7 @@ Against the real OS3 the page starts read-only: writes are refused until the use
 """
 import base64, hashlib, json, re, threading, time, urllib.error, urllib.parse, urllib.request
 
-from . import config
+from . import config, images
 
 POLL_S = 2.0
 TIMEOUT_S = 15
@@ -300,7 +300,7 @@ def connection_models(cfg, connection_id):
     models = []
     for m in raw.get("models") or []:
         mid = m.get("id") if isinstance(m, dict) else m
-        if isinstance(mid, str) and mid:
+        if isinstance(mid, str) and mid and mid != images.MODEL:  # (makes images only: no agent can run on it)
             models.append({"id": mid, "name": (m.get("name") if isinstance(m, dict) else None) or mid,
                            "efforts": (m.get("efforts") if isinstance(m, dict) else None) or []})
     return {"models": models}

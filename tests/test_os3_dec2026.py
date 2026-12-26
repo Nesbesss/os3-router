@@ -239,6 +239,8 @@ class ModelListTest(unittest.TestCase):
         cfg = self.cfg(max_context=0, roles={"chat": {"model": "gpt-6.1-terra"}, "worker": {"model": "claude-sonnet-5-5"},
                               "background": {"model": "gpt-6-luna"}}, fallback={})
         for m in self.models(cfg):
+            if m["id"] == "codex-image":  # makes images only: no context window
+                continue
             self.assertEqual((m["context_window"], m["context_length"], m["max_model_len"]), (272000,) * 3, m["id"])
         cfg["fallback"] = {"worker": {"model": "claude-haiku-4-5"}}  # a fallback may be the one that answers
         self.assertEqual(self.models(cfg)[0]["context_window"], 200000)
@@ -259,12 +261,41 @@ class ModelListTest(unittest.TestCase):
 
     def test_claude_models_follow_claude_code(self):
         slugs = [m["slug"] for m in roles.CLAUDE]
-        self.assertEqual(slugs[:4], ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-fable-5-2"])
+        self.assertEqual(slugs[:2], ["claude-sonnet-5-6", "claude-opus-5-6"])
+        self.assertEqual(slugs[2:6], ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-fable-5-2"])
         for old in ("claude-sonnet-5", "claude-fable-5-1", "claude-haiku-4-5"):  # still runnable for people who chose them
             self.assertIn(old, slugs)
         self.assertTrue(all(m["backend"] == "claude" and m["context"] >= 200000 for m in roles.CLAUDE))
         self.assertEqual(onboarding.CLAUDE_ROLES["background"]["model"], "claude-haiku-5-5")
         self.assertTrue(all(r["model"] in slugs for r in onboarding.CLAUDE_ROLES.values()))
+
+    @mock.patch.object(roles, "claude_path", return_value="/x/claude")
+    @mock.patch.object(claude_runner, "supports", return_value=True)
+    def test_claude_56_catalog_validation_and_routing(self, supports, path):
+        efforts = ["low", "medium", "high", "xhigh", "max"]
+        with mock.patch.object(roles, "all_codex_models", return_value=self.CODEX):
+            catalog = {m["slug"]: m for m in roles.available_models()}
+            ids = [m["id"] for m in server.model_list(self.cfg())]
+            for slug in ("claude-sonnet-5-6", "claude-opus-5-6"):
+                with self.subTest(model=slug):
+                    self.assertIn(slug, catalog)
+                    self.assertEqual(ids.count(slug), 1)
+                    m = catalog[slug]
+                    self.assertEqual((m["backend"], m["context"], m["default_effort"]), ("claude", 1000000, "medium"))
+                    self.assertEqual(m["efforts"], efforts)
+                    invalid = {"worker": {"model": slug, "effort": "ultra"}}
+                    self.assertEqual(ui_api.clean_roles(invalid)["worker"]["effort"], "medium")
+                    for effort in efforts:
+                        choice = {"worker": {"model": slug, "effort": effort}}
+                        self.assertEqual(ui_api.clean_roles(choice), choice)
+                        cfg = self.cfg(roles=choice, fallback=choice, role_routing=True)
+                        selected = roles.pick(cfg, "worker", roles.ROUTER_MODEL)
+                        self.assertEqual(selected, slug + "-" + effort)
+                        self.assertEqual(roles.pick_fallback(cfg, "worker"), selected)
+                        self.assertEqual(roles.backend(selected), "claude")
+                        cmd = claude_runner.build_cmd(cfg, selected)
+                        self.assertEqual(cmd[cmd.index("--model") + 1], slug)
+                        self.assertEqual(cmd[cmd.index("--effort") + 1], effort)
 
     def test_role_names_do_not_borrow_os3s_tier_names(self):
         """OS3 shows its "small" tier as "background" and "standard" as "main" now: "Small (main chat)" read wrong."""

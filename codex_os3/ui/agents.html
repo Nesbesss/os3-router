@@ -105,7 +105,7 @@ h3.sub .pill { margin-left: 0; }
       <p class="note">Uses the OS3 tab you are already signed in to. Your OS3 sign-in stays in that tab: this router never sees, stores or asks for it.</p>
       <ol class="guide" id="b-steps">
         <li>Press <button class="btn primary" id="b-open">Open OS3</button> to open <span id="b-origin">https://os3.rabbit.tech</span> in a new tab. Sign in there if it asks. Keep this page open.</li>
-        <li>Press <button class="btn" id="b-copy">Copy bridge</button> (or once: drag <a class="btn" id="b-bookmarklet" href="#" title="drag me to your bookmarks bar">OS3 Router bridge</a> to your bookmarks bar).</li>
+        <li>Press <button class="btn" id="b-copy">Copy bridge</button> (or once: drag <a class="btn" id="b-bookmarklet" href="#" title="drag me to your bookmarks bar">OS3 Router bridge</a> to your bookmarks bar). A bookmark made on another Agents page (such as a preview on another port) connects to that page's router instead: drag this one again.</li>
         <li>In the OS3 tab, open the JavaScript console (Chrome: View &rsaquo; Developer &rsaquo; JavaScript Console; Safari: Develop &rsaquo; Show JavaScript Console), paste and press Enter. With the bookmark: click it in the OS3 tab and type the pairing code <code id="b-code">&hellip;</code>.</li>
       </ol>
       <div class="row"><span class="note" id="b-seen"></span><span class="spacer"></span>
@@ -455,7 +455,10 @@ function renderBridge() {
   const ago = bstat.last_seen ? Math.max(0, Math.round(Date.now() / 1000 - bstat.last_seen)) : null;
   $("b-seen").textContent = bstat.paired ? "OS3 tab " + (bstat.state === "connected" ? "answered " : "last answered ") + ago + " s ago" +
     (bstat.transport ? " (" + (bstat.transport === "postMessage" ? "through this page" : "directly") + ")" : "") : "";
-  if (bridgeTpl) $("b-bookmarklet").href = "javascript:" + encodeURIComponent(fillBridge(""));
+  if (bridgeTpl) {
+    $("b-bookmarklet").href = "javascript:" + encodeURIComponent(fillBridge(""));
+    $("b-bookmarklet").textContent = "OS3 Router bridge \u00b7 " + location.host;  // the bookmark's name says which router it is for
+  }
 }
 async function loadBridge() {
   try { bstat = await api("agents/bridge"); } catch (e) { $("b-msg").textContent = e.message; return; }
