@@ -53,6 +53,13 @@ def summarize(reqs, events):
     return "No conclusion."
 
 
+def capture(name, cfg=None):
+    """One captured request for the dashboard, secrets redacted. `name` looks like <task>/<file>.json."""
+    cfg = cfg or config.load()
+    with open(os.path.join(config.HOME, "captures", name)) as f:
+        return redact(f.read(), [cfg.get("api_key", "")]).encode()
+
+
 def build(task, cfg=None):
     """-> zip bytes for one task."""
     cfg = cfg or config.load()
