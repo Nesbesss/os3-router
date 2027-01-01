@@ -1,0 +1,36 @@
+# k-1 points at the most suspicious changed code; a coding agent on ai-power then declines it or proves and fixes it.
+name: k-1
+on: pull_request
+permissions:
+  contents: read # fixes are pushed with a deploy key
+  pull-requests: write
+  security-events: write
+concurrency:
+  group: k1-${{ github.event.pull_request.number }}
+jobs:
+  k1:
+    # This runs on a real PC. Pull requests from forks must never reach it.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, ai-power]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: Nesbesss/p0-ci
+          ref: e7bc7b24520ee5ee2f9a171bf306ac026585566c
+          ssh-key: ${{ secrets.P0_CI_REPO_KEY }}
+          path: .p0-ci
+          persist-credentials: false
+      - run: grep -qxF "/.p0-ci/" .git/info/exclude || echo "/.p0-ci/" >> .git/info/exclude
+      - uses: ./.p0-ci
+        with:
+          server: http://127.0.0.1:8797
+          api-token: ${{ secrets.P0_CI_API_TOKEN }}
+          agent-command: codex exec --sandbox workspace-write -
+          push-fixes: true
+          push-key: ${{ secrets.P0_CI_PUSH_KEY }}
