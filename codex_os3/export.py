@@ -53,6 +53,13 @@ def summarize(reqs, events):
     return "No conclusion."
 
 
+def captures(task):
+    """File names of a task's captured requests, oldest first."""
+    if not re.fullmatch(r"[0-9a-f]{8,40}", task):
+        return []
+    return [os.path.basename(f) for f in sorted(glob.glob(os.path.join(config.HOME, "captures", task, "*.json")))]
+
+
 def build(task, cfg=None):
     """-> zip bytes for one task."""
     cfg = cfg or config.load()

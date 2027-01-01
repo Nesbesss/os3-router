@@ -340,6 +340,8 @@ def handle(method, path, data, q, cfg):
         return 200, rows, J
     if method == "GET" and path == "tasks":
         return 200, export.tasks(int(q.get("limit", 50))), J
+    if method == "GET" and path == "captures":
+        return 200, export.captures(q.get("task", "")), J
     if method == "GET" and path == "export":
         task = q.get("task", "")
         if not re.fullmatch(r"[0-9a-f]{8,40}", task):
